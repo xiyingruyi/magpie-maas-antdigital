@@ -112,22 +112,26 @@ test('AC-04 config 声明且不覆盖既有配置', async () => {
 
 test('AC-05 登录方法与 prompts', () => {
   assert.strictEqual(hooks.auth.methods.length, 3)
-  const browser = hooks.auth.methods[0]
+  const m = hooks.auth.methods[0]
+  assert.strictEqual(m.type, 'api')
+  assert.strictEqual(typeof m.authorize, 'function')
+  assert.deepStrictEqual(m.prompts.map((p) => p.key), ['apiKey', 'cookie'])
+  assert.strictEqual(m.prompts[0].type, 'password')
+  assert.ok(typeof m.prompts[0].validate('') === 'string' && m.prompts[0].validate('').length > 0)
+  assert.strictEqual(m.prompts[0].validate('x'), undefined)
+  assert.strictEqual(m.prompts[1].type, 'password')
+  assert.strictEqual(m.prompts[1].validate(''), undefined, 'Cookie 可选')
+  assert.strictEqual(m.prompts[1].validate('x'), undefined)
+
+  const keyOnly = hooks.auth.methods[1]
+  assert.strictEqual(keyOnly.type, 'api')
+  assert.deepStrictEqual(keyOnly.prompts.map((p) => p.key), ['apiKey'])
+
+  const browser = hooks.auth.methods[2]
   assert.strictEqual(browser.type, 'oauth')
   assert.strictEqual(typeof browser.authorize, 'function')
   assert.deepStrictEqual(browser.prompts.map((p) => p.key), ['apiKey'])
   for (const p of browser.prompts) {
-    assert.strictEqual(p.type, 'password')
-    assert.strictEqual(typeof p.validate, 'function')
-    const bad = p.validate('')
-    assert.ok(typeof bad === 'string' && bad.length > 0, '空输入应返回错误文案')
-    assert.strictEqual(p.validate('x'), undefined)
-  }
-  const m = hooks.auth.methods[1]
-  assert.strictEqual(m.type, 'api')
-  assert.strictEqual(typeof m.authorize, 'function')
-  assert.deepStrictEqual(m.prompts.map((p) => p.key), ['apiKey', 'cookie'])
-  for (const p of m.prompts) {
     assert.strictEqual(p.type, 'password')
     assert.strictEqual(typeof p.validate, 'function')
     const bad = p.validate('')
@@ -162,15 +166,17 @@ test('AC-06 authorize 成功路径与请求断言', async () => {
   })
 })
 
-test('AC-07 缺凭据直接失败且零请求', async () => {
+test('AC-07 缺 API Key 直接失败且零请求；Cookie 可选留空直接成功', async () => {
   await withFetch([['/', () => J(200, {})]], async (calls) => {
     const a = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ cookie: 'C=1' })
     assert.strictEqual(a.type, 'failed')
     assert.match(a.error, /api key/i)
-    const b = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ apiKey: 'K' })
-    assert.strictEqual(b.type, 'failed')
-    assert.match(b.error, /cookie/i)
     assert.strictEqual(calls.length, 0)
+  })
+  await withFetch([['/v1/models', () => J(200, { data: [{ id: 'm1' }] })]], async (calls) => {
+    const b = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ apiKey: 'K' })
+    assert.deepStrictEqual(b, { type: 'success', key: 'K', metadata: {} })
+    assert.strictEqual(calls.length, 1)
   })
 })
 

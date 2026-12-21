@@ -74,9 +74,36 @@ test('AC-04: config 声明 provider 且不覆盖用户已有配置、不影响�
   assert.strictEqual(withOtherOnly.provider['maas-antdigital'].name, 'Maas AntDigital')
 })
 
-test('AC-05: 登录方式（浏览器推荐 + 手动备用 + 仅 API Key）、prompts 顺序与校验', () => {
+test('AC-05: 登录方式（API Key+可选Cookie / 仅API Key / 浏览器自动抓Cookie）、prompts 顺序与校验', () => {
   assert.strictEqual(hooks.auth.methods.length, 3)
-  const browser = hooks.auth.methods[0]
+  const m = hooks.auth.methods[0]
+  assert.strictEqual(m.type, 'api')
+  assert.strictEqual(typeof m.label, 'string')
+  assert.ok(m.label.length > 0)
+  assert.strictEqual(typeof m.authorize, 'function')
+  assert.ok(Array.isArray(m.prompts))
+  assert.deepStrictEqual(m.prompts.map((p) => p.key), ['apiKey', 'cookie'])
+  // apiKey 必填，cookie 可选（留空返回 undefined）
+  assert.strictEqual(m.prompts[0].type, 'password')
+  assert.ok(typeof m.prompts[0].validate('') === 'string' && m.prompts[0].validate('').length > 0)
+  assert.ok(typeof m.prompts[0].validate('   ') === 'string')
+  assert.strictEqual(m.prompts[0].validate('x'), undefined)
+  assert.strictEqual(m.prompts[1].type, 'password')
+  assert.strictEqual(m.prompts[1].validate(''), undefined, 'Cookie 应为可选项，允许留空')
+  assert.strictEqual(m.prompts[1].validate('   '), undefined)
+  assert.strictEqual(m.prompts[1].validate('x'), undefined)
+
+  const keyOnly = hooks.auth.methods[1]
+  assert.strictEqual(keyOnly.type, 'api')
+  assert.strictEqual(typeof keyOnly.label, 'string')
+  assert.ok(keyOnly.label.length > 0)
+  assert.strictEqual(typeof keyOnly.authorize, 'function')
+  assert.deepStrictEqual(keyOnly.prompts.map((p) => p.key), ['apiKey'])
+  assert.strictEqual(keyOnly.prompts[0].type, 'password')
+  assert.ok(typeof keyOnly.prompts[0].validate('') === 'string')
+  assert.strictEqual(keyOnly.prompts[0].validate('x'), undefined)
+
+  const browser = hooks.auth.methods[2]
   assert.strictEqual(browser.type, 'oauth')
   assert.strictEqual(typeof browser.label, 'string')
   assert.ok(browser.label.length > 0)
@@ -90,30 +117,4 @@ test('AC-05: 登录方式（浏览器推荐 + 手动备用 + 仅 API Key）、pr
     assert.ok(typeof p.validate('   ') === 'string')
     assert.strictEqual(p.validate('x'), undefined)
   }
-  const m = hooks.auth.methods[1]
-  assert.strictEqual(m.type, 'api')
-  assert.strictEqual(typeof m.label, 'string')
-  assert.ok(m.label.length > 0)
-  assert.strictEqual(typeof m.authorize, 'function')
-  assert.ok(Array.isArray(m.prompts))
-  assert.deepStrictEqual(m.prompts.map((p) => p.key), ['apiKey', 'cookie'])
-  for (const p of m.prompts) {
-    assert.strictEqual(p.type, 'password')
-    assert.strictEqual(typeof p.message, 'string')
-    assert.strictEqual(typeof p.placeholder, 'string')
-    assert.strictEqual(typeof p.validate, 'function')
-    const bad = p.validate('')
-    assert.ok(typeof bad === 'string' && bad.length > 0, '空输入必须返回错误文案')
-    assert.ok(typeof p.validate('   ') === 'string', '纯空白也应被校验拒绝')
-    assert.strictEqual(p.validate('x'), undefined)
-  }
-  const keyOnly = hooks.auth.methods[2]
-  assert.strictEqual(keyOnly.type, 'api')
-  assert.strictEqual(typeof keyOnly.label, 'string')
-  assert.ok(keyOnly.label.length > 0)
-  assert.strictEqual(typeof keyOnly.authorize, 'function')
-  assert.deepStrictEqual(keyOnly.prompts.map((p) => p.key), ['apiKey'])
-  assert.strictEqual(keyOnly.prompts[0].type, 'password')
-  assert.ok(typeof keyOnly.prompts[0].validate('') === 'string')
-  assert.strictEqual(keyOnly.prompts[0].validate('x'), undefined)
 })

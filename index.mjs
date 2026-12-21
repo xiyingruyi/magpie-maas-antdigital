@@ -197,9 +197,9 @@ const MSG_EXPIRED =
 const MSG_COOKIE_EXPIRED_KEEP =
   'AntDigital MaaS: console Cookie expired (API Key check temporarily unavailable). Re-sign in when you want live quota. · AntDigital MaaS 控制台 Cookie 已过期（暂无法校验 API Key 状态），如需查看实时额度请重新登录。'
 
-const MSG_COOKIE_EXPIRED_ASIDE = '已过期（API Key 正常，重登可刷新额度）'
+const MSG_COOKIE_EXPIRED_ASIDE = '已过期（无实时额度，对话照常）'
 
-const MSG_NO_COOKIE_ASIDE = '未配置（API Key 正常，不查额度）'
+const MSG_NO_COOKIE_ASIDE = '未配置控制台 Cookie（无额度读数，对话照常）'
 
 const MSG_MISSING_KEY =
   'AntDigital MaaS: missing API Key. Paste the API Key from the console API Key page. · AntDigital MaaS 缺少 API Key，请粘贴控制台 API Key 页面复制的 API Key。'
@@ -266,7 +266,6 @@ const authorize = async (inputs) => {
   const apiKey = normalizeApiKey(rawApiKey)
   const cookie = normalizeCookie(rawCookie)
   if (!apiKey) return { type: 'failed', error: boundedError(MSG_MISSING_KEY, [cookie, apiKey]) }
-  if (!cookie) return { type: 'failed', error: boundedError(MSG_MISSING_COOKIE, [cookie, apiKey]) }
 
   const keyCheck = await fetchJson(
     LOGIN_MODELS_URL,
@@ -275,6 +274,17 @@ const authorize = async (inputs) => {
   )
   if (keyCheck.status === 401 || keyCheck.status === 403) {
     return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [cookie, apiKey]) }
+  }
+
+  // Cookie 为可选项：未填写时只依赖已验证的 API Key 登录，对话与模型列表照常，仅无额度读数。
+  if (!cookie) {
+    if (keyCheck.networkError) {
+      return { type: 'failed', error: boundedError(MSG_CONSOLE_NETWORK, [apiKey]) }
+    }
+    if (!keyCheck.ok) {
+      return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [apiKey]) }
+    }
+    return { type: 'success', key: apiKey, metadata: {} }
   }
 
   const info = await fetchJson(
@@ -303,36 +313,18 @@ const authorize = async (inputs) => {
   return { type: 'success', key: apiKey, accountId, uid: tenantId, metadata }
 }
 
-const authorizeApiKeyOnly = async (inputs) => {
-  const rawApiKey = inputs && typeof inputs === 'object' ? inputs.apiKey : ''
-  const apiKey = normalizeApiKey(rawApiKey)
-  if (!apiKey) return { type: 'failed', error: boundedError(MSG_MISSING_KEY, [apiKey]) }
+const authorizeApiKeyOnly = async (inputs) => authorize({ apiKey: inputs && typeof inputs === 'object' ? inputs.apiKey : '', cookie: '' })
 
-  const keyCheck = await fetchJson(
-    LOGIN_MODELS_URL,
-    { accept: 'application/json', authorization: 'Bearer ' + apiKey, 'user-agent': SOURCE },
-    TIMEOUT,
-  )
-  if (keyCheck.status === 401 || keyCheck.status === 403) {
-    return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [apiKey]) }
-  }
-  if (keyCheck.networkError) {
-    return { type: 'failed', error: boundedError(MSG_CONSOLE_NETWORK, [apiKey]) }
-  }
-  if (!keyCheck.ok) {
-    return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [apiKey]) }
-  }
-  return { type: 'success', key: apiKey, metadata: {} }
-}
+const optionalValidator = () => undefined
 
 const loginMethod = {
   type: 'api',
-  label: 'AntDigital MaaS (API Key + 手动粘贴 Cookie，备用)',
+  label: 'API Key 登录（Cookie 可选，留空照常对话）',
   prompts: [
     {
       type: 'password',
       key: 'apiKey',
-      message: 'AntDigital MaaS API Key (console API Key page). · 粘贴 AntDigital MaaS API Key。',
+      message: 'AntDigital MaaS API Key (required). · 粘贴 AntDigital MaaS API Key（必填）。',
       placeholder: '<your MaaS API Key>',
       validate: requiredValidator('API Key'),
     },
@@ -340,9 +332,9 @@ const loginMethod = {
       type: 'password',
       key: 'cookie',
       message:
-        'Console Cookie for maas.antdigital.com (copy the full Cookie request header from your browser DevTools). · 粘贴控制台完整 Cookie 请求头。',
-      placeholder: '<paste the whole Cookie header>',
-      validate: requiredValidator('Cookie'),
+        'Optional console Cookie for maas.antdigital.com (leave empty to chat without quota). · 可选：控制台 Cookie（留空也能正常对话，仅提示无额度读数）。',
+      placeholder: '<optional: paste Cookie header for quota>',
+      validate: optionalValidator,
     },
   ],
   authorize,
@@ -350,13 +342,13 @@ const loginMethod = {
 
 const apiKeyOnlyMethod = {
   type: 'api',
-  label: 'AntDigital MaaS (仅 API Key，免 Cookie，不查额度)',
+  label: '仅 API Key（免 Cookie，直接对话不查额度）',
   prompts: [
     {
       type: 'password',
       key: 'apiKey',
       message:
-        'AntDigital MaaS API Key (console API Key page; no Cookie needed, never expires on console session). · 粘贴 AntDigital MaaS API Key（免 Cookie，不因控制台会话过期提示重登）。',
+        'AntDigital MaaS API Key (no Cookie needed; chat works normally without quota). · 粘贴 AntDigital MaaS API Key（免 Cookie，对话照常，仅提示无额度读数）。',
       placeholder: '<your MaaS API Key>',
       validate: requiredValidator('API Key'),
     },
@@ -396,7 +388,9 @@ const browserAuthorizeFlow = (inputs, deps = {}) => {
         `Opening ${LOGIN_PAGE_URL} in ${labelEn} (does not support automatic isolated cookie capture). Sign in there (or reuse an existing session), open DevTools → Network, copy the full Cookie request header from any console request, and paste it below.\n` +
         `检测到系统默认浏览器为 ${label}（不支持自动隔离读取 Cookie），已直接用你的默认浏览器打开蚂蚁数科控制台（${LOGIN_PAGE_URL}），不会强制启动 Google Chrome。请在默认浏览器中完成登录（已登录可直接复用），打开开发者工具 → 网络（Network），复制任意控制台请求的完整 Cookie 请求头并粘贴到下方输入框。`,
       async callback(code) {
-        const res = await authorize({ apiKey, cookie: code })
+        const cookie = normalizeCookie(code)
+        if (!cookie) return { type: 'failed', error: boundedError(MSG_MISSING_COOKIE, [apiKey]) }
+        const res = await authorize({ apiKey, cookie })
         if (res.type !== 'success') return res
         return {
           type: 'success',
@@ -493,7 +487,7 @@ const browserAuthorizeFlow = (inputs, deps = {}) => {
 const makeBrowserMethod = (deps = {}) => ({
   type: 'oauth',
   id: 'browser',
-  label: 'API Key + 默认浏览器登录控制台（推荐）',
+  label: 'API Key + 默认浏览器登录控制台（可选，自动读取 Cookie 查额度）',
   prompts: [
     {
       type: 'password',
@@ -696,7 +690,7 @@ const buildFallbackUsage = ({ cache = null, user = '', hasCookie = true } = {}) 
     }
   }
   windows.push({
-    name: hasCookie ? '控制台 Cookie' : '额度状态',
+    name: hasCookie ? '控制台 Cookie' : '额度读数',
     display: hasCookie ? MSG_COOKIE_EXPIRED_ASIDE : MSG_NO_COOKIE_ASIDE,
     aside: true,
   })
@@ -961,7 +955,7 @@ export const AntdigitalAuthPlugin = async (input) => ({
     provider: ID,
     icon: ICON,
     keysUrl: LOGIN_PAGE_URL,
-    methods: [makeBrowserMethod(), loginMethod, apiKeyOnlyMethod],
+    methods: [loginMethod, apiKeyOnlyMethod, makeBrowserMethod()],
     loader,
     usage: makeUsage(input && input.client && input.client.auth),
   },

@@ -40,18 +40,25 @@ magpie plugin add github:xiyingruyi/magpie-maas-antdigital
 
 ## 登录
 
-插件提供三种登录方式（同一个供应商，按需任选其一）。在输入 API Key 时，Magpie 也会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
+插件把 **API Key** 与 **控制台 Cookie** 完全解耦：Cookie 设为可选项，不填 Cookie 对话与模型列表照常（仅提示无额度读数）；填了 Cookie 后即便 24 小时过期也只影响额度查询，不会让整个账号下线。
 
-### 方式 A（推荐）：API Key + 默认浏览器登录控制台
+在输入 API Key 时，Magpie 会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
+
+### 方式 A（推荐）：API Key 登录（Cookie 可选，留空照常对话）
 
 1. 到控制台 **API Key** 页面复制一把 API Key（推理用），记为 `<apiKey>`。
-2. 在 Magpie 界面登录 `Maas AntDigital`，或执行 `magpie plugin login maas-antdigital`，选择 **“API Key + 默认浏览器登录控制台（推荐）”**，按提示粘贴 `<apiKey>`。
-3. 插件会自动检测你当前系统的默认浏览器并匹配对应登录引擎：
+2. 在 Magpie 界面登录 `Maas AntDigital`，选择 **“API Key 登录（Cookie 可选，留空照常对话）”**，粘贴 `<apiKey>`；第二个输入框 `<cookie>` **可留空**直接登录（不查额度，永不因控制台 Cookie 过期提示重登）；如需查看积分额度，也可直接粘贴控制台完整 `Cookie` 请求头。
+3. 另外也提供单输入框入口 **“仅 API Key（免 Cookie，直接对话不查额度）”**，一步完成登录。
+
+### 方式 B（可选，自动读取额度）：API Key + 默认浏览器登录控制台
+
+如果你想在 Magpie 里查看实时积分进度条，选择 **“API Key + 默认浏览器登录控制台（可选，自动读取 Cookie 查额度）”**，粘贴 `<apiKey>`：
+1. 插件会自动检测你当前系统的默认浏览器并匹配对应登录引擎：
    - **默认浏览器为 Chromium 系（Edge / Chrome / Chromium / Brave / Vivaldi / Opera / ego lite 及其他 Chromium 内核浏览器）**：使用你的系统默认浏览器打开临时隔离窗口前往 `https://maas.antdigital.com/console/apiKey`，登录后通过 CDP 自动读取 `antdigital.com` 域下 Cookie、校验 `tenantId` 与额度可用后自动关闭窗口并清理临时配置。
    - **默认浏览器为 Firefox 系（Firefox / Zen / LibreWolf / Waterfox，需 Firefox 124+ 内核）**：使用你的系统默认浏览器打开临时隔离窗口，登录后通过 W3C WebDriver BiDi 自动读取 Cookie、校验后自动关闭窗口并清理临时配置。
    - **默认浏览器为 macOS Safari / Safari Technology Preview / Orion**：弹出 macOS 原生 WebKit 无痕登录窗口（与 Safari 同源内核，纯内存会话，不启动 Chrome），登录后通过 `WKHTTPCookieStore` 自动读取 Cookie（含 `HttpOnly`）并自动关闭窗口。
    - **其他不支持自动隔离捕获的默认浏览器（如 Arc / Dia）**：直接调用你的系统默认浏览器打开 `https://maas.antdigital.com/console/apiKey`，在默认浏览器中登录并复制完整 `Cookie` 请求头粘贴到 Magpie 输入框完成校验。
-4. 登录后查看额度卡片：
+2. 登录后查看额度卡片：
 
 ```bash
 magpie quota
@@ -60,21 +67,7 @@ magpie quota
 - 只读 `antdigital.com` 域下 Cookie、不读账号密码；Chromium/Firefox 临时 profile 在结束后删除，macOS WebKit 使用纯内存 `nonPersistentDataStore`（零磁盘写入），绝不读取日常浏览器数据。
 - 自动捕获窗口最长等待 5 分钟；中途关窗或超时会失败，重试即可。
 
-### 方式 B（备用）：API Key + 手动粘贴 Cookie
-
-适用于没有图形界面，或已经复制好当前浏览器会话 Cookie 的场景：
-
-1. 在已登录 `https://maas.antdigital.com` 的浏览器里，打开开发者工具 → Network → 任选一个已登录后的控制台请求 → Request Headers → 复制**完整的** `Cookie` 请求头（应包含 `authorization=hmac%20…`、`ALIPAYJSESSIONID` 等多项；单独只贴 `ALIPAYJSESSIONID` 无法通过控制台校验），记为 `<cookie>`。
-2. 登录时选择 **“AntDigital MaaS (API Key + 手动粘贴 Cookie，备用)”**，按提示粘贴 `<apiKey>` 与 `<cookie>`。
-
-### 方式 C（免 Cookie）：仅 API Key 登录
-
-如果你不需要在 Magpie 里查看实时积分进度条，只想长久挂机、永不因 24 小时控制台 Cookie 过期而续期：
-
-1. 登录时选择 **“AntDigital MaaS (仅 API Key，免 Cookie，不查额度)”**，仅粘贴 `<apiKey>` 即可。
-2. 登录后直接拉取模型并正常对话，额度区显示 API Key 正常可用，不再触发控制台 Cookie 过期提示。
-
-前两种方式登录时都会先校验 API Key（请求模型列表），再校验 Cookie 并自动读取 `tenantId`；任何失败都会给出明确原因且不会回显凭据。
+手动复制 `<cookie>` 的步骤：在已登录 `https://maas.antdigital.com` 的浏览器里打开开发者工具 → Network → 任选一个已登录后的控制台请求 → Request Headers → 复制完整的 `Cookie` 请求头（应包含 `authorization=hmac%20…`、`ALIPAYJSESSIONID` 等多项；单独只贴 `ALIPAYJSESSIONID` 无法通过控制台校验）。
 
 ## 数据与隐私
 

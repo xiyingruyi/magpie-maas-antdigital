@@ -155,18 +155,21 @@ test('AC-06b: authorize 对输入做规范化', async () => {
   )
 })
 
-test('AC-07: 缺凭据直接失败且零请求', async () => {
+test('AC-07: 缺 API Key 直接失败且零请求；Cookie 可选，留空时校验 API Key 后直接登录成功', async () => {
   await withFetch([['/', () => J(200, {})]], async (calls) => {
     const a = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ cookie: 'C=1' })
     assert.strictEqual(a.type, 'failed')
     assert.match(a.error, /api key/i)
-    const b = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ apiKey: 'K' })
-    assert.strictEqual(b.type, 'failed')
-    assert.match(b.error, /cookie/i)
     const c = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ apiKey: '   ', cookie: '  ' })
     assert.strictEqual(c.type, 'failed')
     assert.match(c.error, /api key/i)
     assert.strictEqual(calls.length, 0)
+  })
+  await withFetch([['/v1/models', () => J(200, { data: [{ id: 'm1' }] })]], async (calls) => {
+    const b = await hooks.auth.methods.find((m) => m.type === 'api').authorize({ apiKey: 'K' })
+    assert.deepStrictEqual(b, { type: 'success', key: 'K', metadata: {} })
+    assert.strictEqual(calls.length, 1)
+    assert.strictEqual(calls[0].url, 'https://maas-api.antdigital.com/v1/models?limit=1')
   })
 })
 
