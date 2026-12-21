@@ -1,6 +1,9 @@
 # maas-antdigital — Maas AntDigital（蚂蚁数科 MaaS）
 
-基于 [SnarkyGhost/maas-antdigital](https://github.com/SnarkyGhost/maas-antdigital) 复刻改造，重点将登录逻辑升级为**系统默认浏览器优先**（不再硬编码强制拉起 Google Chrome）。
+基于 [SnarkyGhost/maas-antdigital](https://github.com/SnarkyGhost/maas-antdigital) 复刻改造，重点升级了三处体验：
+- **API Key 与控制台 Cookie 解耦**：Cookie 仅用于额度查询并设为可选项，留空照常对话；Cookie 约 24 小时过期后只影响实时额度查询，不再把整个账号标红下线。
+- **系统默认浏览器优先**：自动抓取 Cookie 时按你的系统默认浏览器内核自动适配（不再硬编码强制拉起 Google Chrome）。
+- **显示脱敏账号名**：在 Magpie 账号列表中展示脱敏账号名，而非 API Key。
 
 OpenCode / Magpie 供应商插件：为 **AntDigital MaaS（蚂蚁数科 DTMaaS）** 提供模型推理入口，并把 **Token Plan for Agent 的 Credits 额度** 与 **按量付费账户余额** 显示为 Magpie 额度卡片。
 
@@ -11,7 +14,7 @@ OpenCode / Magpie 供应商插件：为 **AntDigital MaaS（蚂蚁数科 DTMaaS�
 
 ## 功能
 
-- 登录一次（API Key + 控制台登录态）即可同时用于聊天模型推理与额度查询；支持 **系统默认浏览器登录（推荐）** 与 **手动粘贴 Cookie（备用）** 两种登录方式。
+- 提供两种清晰登录方式：**API Key 登录（Cookie 仅用于额度查询，留空照常对话）** 与 **API Key + 默认浏览器登录控制台（自动获取 Cookie）**。
 - **智能默认浏览器适配（全内核自动读取 Cookie，零 Chrome 强依赖）**：
   - **Chromium 系默认浏览器**（Edge / Chrome / Chromium / Brave / Vivaldi / Opera / **ego lite** 及其他任意 Chromium 衍生浏览器）：自动识别内核并使用你的系统默认浏览器弹出临时隔离窗口，通过 CDP 自动读取 Cookie 并关闭窗口。
   - **Firefox 系默认浏览器**（Firefox / Zen / LibreWolf / Waterfox 及其他任意 Gecko 衍生浏览器）：使用你的系统默认浏览器弹出临时隔离窗口，通过 W3C WebDriver BiDi（`storage.getCookies`）自动读取 Cookie 并关闭窗口。
@@ -70,7 +73,7 @@ magpie quota
 
 ## 数据与隐私
 
-- 凭据只保存在本机 Magpie 的 `plugin-auth.json`（`~/.config/magpie/plugin-auth.json`，权限 600），由 Magpie 负责读写：`key` 字段存 API Key，`accountId` 与 `metadata.email` 保存脱敏后的账号显示名（让 Magpie 显示账号名而非 API Key），`uid` 保存 `tenantId`（同一账号重新登录时自动替换），`metadata` 保存 `cookie`、`tenantId` 及可选的掩码用户名。
+- 凭据只保存在本机 Magpie 的 `plugin-auth.json`（`~/.config/magpie/plugin-auth.json`，权限 600），由 Magpie 负责读写：`key` 字段存 API Key，`accountId` 与 `metadata.email` 保存脱敏后的账号显示名（让 Magpie 显示账号名而非 API Key），`uid` 保存 `tenantId`（同一账号重新登录时自动替换），`metadata` 保存可选的 `cookie`、`tenantId`、掩码用户名以及无敏感信息的 `usageCache` 额度快照。
 - 使用 Chromium / Firefox 默认浏览器自动捕获时，仅使用位于系统临时目录的一次性临时 profile，不会读取你日常浏览器的数据，也不读取账号密码；登录成功/失败/取消后都会关闭浏览器并尽力删除该临时 profile。
 - 使用 macOS Safari 默认浏览器时，通过系统自带 `WKWebView` 的纯内存无痕会话（`nonPersistentDataStore`）完成登录，不写临时文件、绝不读取日常 Safari Cookie 数据库或系统钥匙串。
 - **Cookie 只发往 `maas.antdigital.com`**（控制台站点接口）；`maas-api.antdigital.com` 的请求只携带 API Key，绝不携带 Cookie。
@@ -95,6 +98,9 @@ magpie quota
 
 顶层 `until` 取 Credits 的最早到期时间（与 `runsOutAt` 一致）；`plan` 取当前套餐名（缺省 `Token Plan for Agent`）。
 
+- **未填写 Cookie**：额度栏仅提示 `额度读数：未配置控制台 Cookie（无额度读数，对话照常）`，模型列表与对话照常可用。
+- **Cookie 约 24 小时过期**：若推理 API Key 仍有效，账号保持在线（返回 `signIn: "renewed"`），额度栏保留上次缓存快照（标注 `(缓存)`）并提示 `控制台 Cookie：已过期（无实时额度，对话照常）`；需要最新积分时再点「重新登录」刷新一次 Cookie 即可。
+
 ## 模型
 
 - 模型列表来自 `https://maas-api.antdigital.com/v1/models?limit=100`（带 `display_name`、`max_input_tokens`、`max_tokens` 等字段；若 `has_more` 为 true 会使用 `after_id` 继续翻页，最多 10 页并按 id 去重）。
@@ -107,9 +113,9 @@ magpie quota
 ## 故障排查
 
 - **默认浏览器是 Arc / Dia 等为什么需要复制 Cookie**：这类浏览器不支持独立的临时 profile 调试端口，为了不越权读取日常浏览器数据、也不强制启动 Google Chrome，插件会直接用你的默认浏览器打开控制台，复制粘贴一次完整 Cookie 即可。
-- **macOS Safari 自动登录窗口无法弹出**：确认 `/usr/bin/osascript` 可正常执行，或改用“手动粘贴 Cookie”（方式 B）。
-- **Firefox 自动登录提示未开启调试端口**：WebDriver BiDi `storage.getCookies` 需要 Firefox 124 及以上版本；旧版 Firefox 请升级或改用方式 B。
-- **浏览器登录窗口被关闭 / 超时（5 分钟）**：重新登录并重试，或改用“手动粘贴 Cookie”（方式 B）。
+- **macOS Safari 自动登录窗口无法弹出**：确认 `/usr/bin/osascript` 可正常执行，或改用方式 A（`API Key 登录（Cookie 仅用于额度查询，留空照常对话）`）。
+- **Firefox 自动登录提示未开启调试端口**：WebDriver BiDi `storage.getCookies` 需要 Firefox 124 及以上版本；旧版 Firefox 请升级或改用方式 A。
+- **浏览器登录窗口被关闭 / 超时（5 分钟）**：重新登录并重试，或改用方式 A（可留空 Cookie 先正常对话，或手动粘贴 Cookie）。
 - **浏览器登录后显示未取得有效登录态**：确认在浏览器里已登录成功并能看到控制台 API Key 页面，再重试。
 - **Cookie 过期/失效**：蚂蚁控制台网页 Cookie 服务端约 24 小时过期（返回 403 / `errorCode: 10002`）。此时插件会自动校验你的推理 API Key：若 API Key 仍有效（200），**不会**将账号标记为「已退出登录」，模型可继续正常调用，额度区展示上次缓存快照与续期提示；想看实时最新积分时再点「重新登录」刷新一次 Cookie 即可。只有当 API Key 本身也被拒（401/403）时，才会返回 `signIn: "expired"`。
 - **API Key 被拒**：模型列表请求返回 401/403 时会提示 API Key 被拒绝（并标记需要重新登录）。请确认粘贴的是控制台 API Key 页面生成的 Key，且没有多余空格。
@@ -121,7 +127,7 @@ magpie quota
 
 如果你之前在 Magpie 里手工加过自定义供应商 `maas-api-antdigital`，它与本插件的 provider id `maas-antdigital` 不同，可以并存，插件也不读取它的配置。迁移步骤：
 
-1. 安装本插件并用**同一把 API Key** + 控制台登录完成 `Maas AntDigital` 登录。
+1. 安装本插件并用**同一把 API Key** 完成 `Maas AntDigital` 登录（Cookie 仅用于额度查询，可留空照常对话，或通过默认浏览器登录自动获取）。
 2. 验证推理与额度：
 
 ```bash
@@ -146,7 +152,7 @@ node --test
 node --check index.mjs && node --check opencode.mjs && node --check browser-login.mjs && node --check icon.mjs
 ```
 
-- 实现集中在 `index.mjs`（常量、纯函数、钩子与 `_internal` 导出）、`browser-login.mjs`（跨平台默认浏览器检测与临时 profile CDP 登录流程）、`icon.mjs`（蚂蚁集团官方 SVG data URI）；`opencode.mjs` 只做 re-export。
+- 实现集中在 `index.mjs`（常量、纯函数、钩子与 `_internal` 导出）、`browser-login.mjs`（跨平台默认浏览器检测与 CDP / WebDriver BiDi / macOS WKWebView 自动读取 Cookie 流程）、`icon.mjs`（蚂蚁集团官方 SVG data URI）；`opencode.mjs` 只做 re-export。
 - 测试使用 Node 内置测试运行器，全部通过 `globalThis.fetch` stub、系统探针桩与合成数据，不访问真实网络，不启动真实浏览器。
 
 ## 许可证与致谢
