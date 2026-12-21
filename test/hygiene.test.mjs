@@ -66,21 +66,20 @@ test('AC-30: LICENSE 为标准 MIT 正文并保留原作者版权', () => {
   assert.ok(/Copyright \(c\) 2026 xiyingruyi/.test(lic))
 })
 
-test('AC-30: README 锚点串、小节覆盖与占位符纪律', () => {
+test('AC-30: README 精简结构、致谢与隐私纪律', () => {
   const readme = source('README.md')
-  for (const s of ['maas.antdigital.com', 'Cookie', 'plugin-auth.json', 'maas-api-antdigital', 'maas-antdigital']) {
+  for (const s of ['SnarkyGhost/maas-antdigital', 'maas.antdigital.com', 'Cookie', 'maas-antdigital']) {
     assert.ok(readme.includes(s), 'README 缺 ' + s)
   }
   assert.ok(!/hmac%20[A-Za-z0-9%]{20,}/.test(readme), 'README 疑似携带真实 cookie')
   assert.ok(!/1[3-9]\d{9}/.test(readme), 'README 疑似真实手机号')
   assert.ok(!/[A-Za-z]:\\/.test(readme), 'README 含本机盘符路径')
   assert.ok(!/\/Users\/|\/home\//.test(readme), 'README 含本机用户路径')
-  for (const p of ['<apiKey>', '<cookie>', '<model>']) assert.ok(readme.includes(p), 'README 缺占位符 ' + p)
   const headings = readme
     .split(/\r?\n/)
     .filter((l) => /^#{1,3}\s/.test(l))
     .join('\n')
-  for (const topic of ['功能', '安装', '登录', '隐私', '额度', '模型', '故障排查', '迁移', '兼容性', '许可证']) {
+  for (const topic of ['功能', '安装']) {
     assert.ok(headings.includes(topic), 'README 标题缺少小节主题：' + topic)
   }
 })

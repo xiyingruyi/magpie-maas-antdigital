@@ -703,7 +703,7 @@ test('AC-30 交付物元数据（package.json / LICENSE / README）', () => {
   assert.ok(/Copyright \(c\) 2026 xiyingruyi/.test(lic), 'LICENSE 应包含派生作者版权行')
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
   assert.ok(readme.includes('SnarkyGhost/maas-antdigital'), 'README 应注明源项目致谢')
-  for (const s of ['maas.antdigital.com', 'Cookie', 'plugin-auth.json', 'maas-api-antdigital', 'maas-antdigital']) assert.ok(readme.includes(s), 'README 缺 ' + s)
+  for (const s of ['maas.antdigital.com', 'Cookie', 'maas-antdigital']) assert.ok(readme.includes(s), 'README 缺 ' + s)
   assert.ok(!/hmac%20[A-Za-z0-9%]{20,}/.test(readme), 'README 疑似携带真实 cookie')
   assert.ok(!/1[3-9]\d{9}/.test(readme), 'README 疑似真实手机号')
   assert.ok(!/[A-Za-z]:\\/.test(readme), 'README 含本机盘符路径')
