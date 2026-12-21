@@ -313,8 +313,6 @@ const authorize = async (inputs) => {
   return { type: 'success', key: apiKey, accountId, uid: tenantId, metadata }
 }
 
-const authorizeApiKeyOnly = async (inputs) => authorize({ apiKey: inputs && typeof inputs === 'object' ? inputs.apiKey : '', cookie: '' })
-
 const optionalValidator = () => undefined
 
 const loginMethod = {
@@ -338,22 +336,6 @@ const loginMethod = {
     },
   ],
   authorize,
-}
-
-const apiKeyOnlyMethod = {
-  type: 'api',
-  label: '仅 API Key（免 Cookie，直接对话不查额度）',
-  prompts: [
-    {
-      type: 'password',
-      key: 'apiKey',
-      message:
-        'AntDigital MaaS API Key (no Cookie needed; chat works normally without quota). · 粘贴 AntDigital MaaS API Key（免 Cookie，对话照常，仅提示无额度读数）。',
-      placeholder: '<your MaaS API Key>',
-      validate: requiredValidator('API Key'),
-    },
-  ],
-  authorize: authorizeApiKeyOnly,
 }
 
 const browserAuthorizeFlow = (inputs, deps = {}) => {
@@ -487,7 +469,7 @@ const browserAuthorizeFlow = (inputs, deps = {}) => {
 const makeBrowserMethod = (deps = {}) => ({
   type: 'oauth',
   id: 'browser',
-  label: 'API Key + 默认浏览器登录控制台（可选，自动读取 Cookie 查额度）',
+  label: 'API Key + 默认浏览器登录控制台（自动获取 Cookie）',
   prompts: [
     {
       type: 'password',
@@ -955,7 +937,7 @@ export const AntdigitalAuthPlugin = async (input) => ({
     provider: ID,
     icon: ICON,
     keysUrl: LOGIN_PAGE_URL,
-    methods: [loginMethod, apiKeyOnlyMethod, makeBrowserMethod()],
+    methods: [loginMethod, makeBrowserMethod()],
     loader,
     usage: makeUsage(input && input.client && input.client.auth),
   },
@@ -985,8 +967,6 @@ export const _internal = {
   buildUsageSnapshot,
   buildFallbackUsage,
   verifyApiKeyAlive,
-  authorizeApiKeyOnly,
-  apiKeyOnlyMethod,
   isNonChatModel,
   isVisionModel,
   modelFromRow,

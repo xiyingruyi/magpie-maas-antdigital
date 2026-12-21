@@ -519,16 +519,17 @@ test('AC-20b: 成功读取额度时通过 client.auth.set 缓存 usageCache 快�
   )
 })
 
-test('AC-20c: 仅 API Key 登录（免 Cookie）与无 Cookie usage 校验', async () => {
+test('AC-20c: 仅填 API Key（Cookie 留空）登录与无 Cookie usage 校验', async () => {
+  const apiLogin = hooks.auth.methods[0]
   await withFetch([['/v1/models?limit=1', () => J(200, { data: [{ id: 'm1' }] })]], async (calls) => {
-    const res = await _internal.authorizeApiKeyOnly({ apiKey: KEY })
+    const res = await apiLogin.authorize({ apiKey: KEY, cookie: '' })
     assert.strictEqual(res.type, 'success')
     assert.strictEqual(res.key, KEY)
     assert.deepStrictEqual(res.metadata, {})
     assert.strictEqual(calls.length, 1)
   })
   await withFetch([['/v1/models?limit=1', () => J(401, { error: 'bad' })]], async () => {
-    const res = await _internal.authorizeApiKeyOnly({ apiKey: KEY })
+    const res = await apiLogin.authorize({ apiKey: KEY, cookie: '' })
     assert.strictEqual(res.type, 'failed')
     assert.ok(!res.error.includes(KEY))
   })

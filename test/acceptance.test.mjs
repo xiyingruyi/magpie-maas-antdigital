@@ -111,7 +111,7 @@ test('AC-04 config 声明且不覆盖既有配置', async () => {
 })
 
 test('AC-05 登录方法与 prompts', () => {
-  assert.strictEqual(hooks.auth.methods.length, 3)
+  assert.strictEqual(hooks.auth.methods.length, 2)
   const m = hooks.auth.methods[0]
   assert.strictEqual(m.type, 'api')
   assert.strictEqual(typeof m.authorize, 'function')
@@ -123,11 +123,7 @@ test('AC-05 登录方法与 prompts', () => {
   assert.strictEqual(m.prompts[1].validate(''), undefined, 'Cookie 可选')
   assert.strictEqual(m.prompts[1].validate('x'), undefined)
 
-  const keyOnly = hooks.auth.methods[1]
-  assert.strictEqual(keyOnly.type, 'api')
-  assert.deepStrictEqual(keyOnly.prompts.map((p) => p.key), ['apiKey'])
-
-  const browser = hooks.auth.methods[2]
+  const browser = hooks.auth.methods[1]
   assert.strictEqual(browser.type, 'oauth')
   assert.strictEqual(typeof browser.authorize, 'function')
   assert.deepStrictEqual(browser.prompts.map((p) => p.key), ['apiKey'])

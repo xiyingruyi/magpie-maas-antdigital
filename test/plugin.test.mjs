@@ -74,8 +74,8 @@ test('AC-04: config 声明 provider 且不覆盖用户已有配置、不影响�
   assert.strictEqual(withOtherOnly.provider['maas-antdigital'].name, 'Maas AntDigital')
 })
 
-test('AC-05: 登录方式（API Key+可选Cookie / 仅API Key / 浏览器自动抓Cookie）、prompts 顺序与校验', () => {
-  assert.strictEqual(hooks.auth.methods.length, 3)
+test('AC-05: 登录方式（API Key+可选Cookie / 默认浏览器自动获取Cookie）、prompts 顺序与校验', () => {
+  assert.strictEqual(hooks.auth.methods.length, 2)
   const m = hooks.auth.methods[0]
   assert.strictEqual(m.type, 'api')
   assert.strictEqual(typeof m.label, 'string')
@@ -93,17 +93,7 @@ test('AC-05: 登录方式（API Key+可选Cookie / 仅API Key / 浏览器自动�
   assert.strictEqual(m.prompts[1].validate('   '), undefined)
   assert.strictEqual(m.prompts[1].validate('x'), undefined)
 
-  const keyOnly = hooks.auth.methods[1]
-  assert.strictEqual(keyOnly.type, 'api')
-  assert.strictEqual(typeof keyOnly.label, 'string')
-  assert.ok(keyOnly.label.length > 0)
-  assert.strictEqual(typeof keyOnly.authorize, 'function')
-  assert.deepStrictEqual(keyOnly.prompts.map((p) => p.key), ['apiKey'])
-  assert.strictEqual(keyOnly.prompts[0].type, 'password')
-  assert.ok(typeof keyOnly.prompts[0].validate('') === 'string')
-  assert.strictEqual(keyOnly.prompts[0].validate('x'), undefined)
-
-  const browser = hooks.auth.methods[2]
+  const browser = hooks.auth.methods[1]
   assert.strictEqual(browser.type, 'oauth')
   assert.strictEqual(typeof browser.label, 'string')
   assert.ok(browser.label.length > 0)
