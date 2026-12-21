@@ -103,8 +103,8 @@ test('AC-05: 登录方式（API Key+可选Cookie / 默认浏览器自动获取Co
   for (const p of browser.prompts) {
     assert.strictEqual(p.type, 'password')
     assert.strictEqual(typeof p.validate, 'function')
-    assert.ok(typeof p.validate('') === 'string' && p.validate('').length > 0)
-    assert.ok(typeof p.validate('   ') === 'string')
+    assert.strictEqual(p.validate(''), undefined, '浏览器登录的 API Key 可留空（登录后自动提取 Token Plan BY_CREDIT Key）')
+    assert.strictEqual(p.validate('   '), undefined)
     assert.strictEqual(p.validate('x'), undefined)
   }
 })

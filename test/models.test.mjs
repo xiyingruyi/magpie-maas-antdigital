@@ -51,14 +51,17 @@ test('AC-17b: isNonChatModel 过滤表', () => {
   assert.strictEqual(_internal.isNonChatModel('TEXT-EMBEDDING-V4'), true)
 })
 
-test('isVisionModel: -vl 分隔符启发式', () => {
+test('isVisionModel: -vl 分隔符与已知多模态系列启发式 + 公开目录 VISUAL_UNDERSTANDING', () => {
   const v = _internal.isVisionModel
   assert.strictEqual(v('qwen3-vl-plus'), true)
   assert.strictEqual(v('ling-3.0-flash-vl'), true)
+  assert.strictEqual(v('ling-3.2-air'), true)
+  assert.strictEqual(v('ling-3.2-flash'), true)
+  assert.strictEqual(v('deepseek-v4.1-flash-1214'), true)
   assert.strictEqual(v('vl-model'), true)
   assert.strictEqual(v('model.vl'), true)
   assert.strictEqual(v('glm-5.4'), false)
-  assert.strictEqual(v('deepseek-v4.1-flash-1214'), false)
+  assert.strictEqual(v('glm-5.4', { typeList: ['TEXT_GENERATE', 'VISUAL_UNDERSTANDING'] }), true)
   assert.strictEqual(v('svlx'), false)
   assert.strictEqual(v(''), false)
 })
@@ -86,10 +89,10 @@ test('AC-13: modelFromRow 行映射（完整形状）', () => {
     limit: { context: 1000000, output: 384000 },
     capabilities: {
       temperature: true,
-      reasoning: false,
-      attachment: false,
+      reasoning: true,
+      attachment: true,
       toolcall: true,
-      input: { text: true, image: false, audio: false, video: false, pdf: false },
+      input: { text: true, image: true, audio: false, video: false, pdf: false },
       output: { text: true, image: false, audio: false, video: false, pdf: false },
       interleaved: false,
     },
@@ -148,10 +151,11 @@ test('AC-13: provider.models 过滤与行映射（请求断言）', async () => 
       assert.strictEqual(r['qwen3-vl-plus'].capabilities.attachment, true)
       assert.strictEqual(r['qwen3-vl-plus'].capabilities.input.image, true)
       assert.strictEqual(r['qwen3-vl-plus'].release_date, '')
-      assert.strictEqual(calls.length, 1)
-      assert.strictEqual(calls[0].url, 'https://maas-api.antdigital.com/v1/models?limit=100')
-      assert.strictEqual(calls[0].headers.get('authorization'), 'Bearer ' + KEY)
-      assert.strictEqual(calls[0].headers.get('cookie'), null)
+      const modelCalls = calls.filter((c) => c.url.includes('/v1/models'))
+      assert.strictEqual(modelCalls.length, 1)
+      assert.strictEqual(modelCalls[0].url, 'https://maas-api.antdigital.com/v1/models?limit=100')
+      assert.strictEqual(modelCalls[0].headers.get('authorization'), 'Bearer ' + KEY)
+      assert.strictEqual(modelCalls[0].headers.get('cookie'), null)
     },
   )
 })
@@ -185,7 +189,7 @@ test('AC-15: models 401/403 → reject 且 signIn expired、不回显 key', asyn
   })
 })
 
-test('AC-16: models 非鉴权失败 → 原样返回 provider.models', async () => {
+test('AC-16: models 非鉴权失败 → 保留原列表并标记 fellBack', async () => {
   const sentinel = { legacy: 'keep' }
   const cases = [
     [['/v1/models', () => J(500, { error: 'x' })]],
@@ -198,12 +202,14 @@ test('AC-16: models 非鉴权失败 → 原样返回 provider.models', async () 
   for (const routes of cases) {
     await withFetch(routes, async () => {
       const r = await hooks.provider.models({ models: sentinel }, { auth: { key: KEY } })
-      assert.strictEqual(r, sentinel)
+      assert.strictEqual(r.legacy, 'keep')
+      assert.strictEqual(r[_internal.FELL_BACK], true)
+      assert.ok(typeof r[_internal.FELL_BACK_WHY] === 'string' && r[_internal.FELL_BACK_WHY].length > 0)
     })
   }
 })
 
-test('AC-17: 分页 after_id / 去重先到先得 / 上限 10 页 / has_more 无 last_id 停止', async () => {
+test('AC-17: 分页 after_id / 去重先到先得 / 循环游标保护 / 上限 10 页 / has_more 无 last_id 停止', async () => {
   let page = 0
   await withFetch(
     [
@@ -221,19 +227,33 @@ test('AC-17: 分页 after_id / 去重先到先得 / 上限 10 页 / has_more 无
       const r = await hooks.provider.models({}, { auth: { key: KEY } })
       assert.deepStrictEqual(Object.keys(r).sort(), ['a', 'b'])
       assert.strictEqual(r.a.name, 'A')
-      assert.strictEqual(calls.length, 2)
-      assert.ok(calls[0].url.endsWith('/v1/models?limit=100'))
-      assert.ok(calls[1].url.includes('after_id=X'), '第二页应带 after_id=X: ' + calls[1].url)
-      assert.ok(calls[1].url.includes('limit=100'))
+      const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+      assert.strictEqual(mCalls.length, 2)
+      assert.ok(mCalls[0].url.endsWith('/v1/models?limit=100'))
+      assert.ok(mCalls[1].url.includes('after_id=X'), '第二页应带 after_id=X: ' + mCalls[1].url)
+      assert.ok(mCalls[1].url.includes('limit=100'))
+    },
+  )
+
+  // 重复游标保护：相同 last_id 立即停止，不死循环
+  let dupPage = 0
+  await withFetch(
+    [['/v1/models', () => J(200, { data: [{ id: 'd' + dupPage++ }], has_more: true, last_id: 'SAME' })]],
+    async (calls) => {
+      const r = await hooks.provider.models({}, { auth: { key: KEY } })
+      const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+      assert.strictEqual(mCalls.length, 2, '重复游标应在第 2 页即停止')
+      assert.deepStrictEqual(Object.keys(r).sort(), ['d0', 'd1'])
     },
   )
 
   let n = 0
   await withFetch(
-    [['/v1/models', () => J(200, { data: [{ id: 'p' + n++ }], has_more: true, last_id: 'L' })]],
+    [['/v1/models', () => J(200, { data: [{ id: 'p' + n }], has_more: true, last_id: 'L' + n++ })]],
     async (calls) => {
       const r = await hooks.provider.models({}, { auth: { key: KEY } })
-      assert.strictEqual(calls.length, 10, '最多 10 页')
+      const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+      assert.strictEqual(mCalls.length, 10, '最多 10 页')
       assert.strictEqual(Object.keys(r).length, 10)
       assert.ok(r.p9)
     },
@@ -243,19 +263,21 @@ test('AC-17: 分页 after_id / 去重先到先得 / 上限 10 页 / has_more 无
     [['/v1/models', () => J(200, { data: [{ id: 's1' }], has_more: true })]],
     async (calls) => {
       const r = await hooks.provider.models({}, { auth: { key: KEY } })
-      assert.strictEqual(calls.length, 1, 'has_more 无 last_id 应停止')
+      const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+      assert.strictEqual(mCalls.length, 1, 'has_more 无 last_id 应停止')
       assert.deepStrictEqual(Object.keys(r), ['s1'])
     },
   )
 })
 
-test('provider.models: 过滤后为空 → 返回原列表；分页中途失败 → 原样返回原列表', async () => {
+test('provider.models: 过滤后为空 → 返回带 fellBack 标记的原列表；分页中途失败 → 回退原列表', async () => {
   const sentinel = { legacy: 'keep' }
   await withFetch(
     [['/v1/models', () => J(200, { data: [...NONCHAT_ROWS], has_more: false })]],
     async () => {
       const r = await hooks.provider.models({ models: sentinel }, { auth: { key: KEY } })
-      assert.strictEqual(r, sentinel)
+      assert.strictEqual(r.legacy, 'keep')
+      assert.strictEqual(r[_internal.FELL_BACK], true)
     },
   )
   let page = 0
@@ -272,8 +294,10 @@ test('provider.models: 过滤后为空 → 返回原列表；分页中途失败 
     ],
     async (calls) => {
       const r = await hooks.provider.models({ models: sentinel }, { auth: { key: KEY } })
-      assert.strictEqual(r, sentinel)
-      assert.strictEqual(calls.length, 2)
+      assert.strictEqual(r.legacy, 'keep')
+      assert.strictEqual(r[_internal.FELL_BACK], true)
+      const primaryCalls = calls.filter((c) => c.url.includes('/v1/models?limit=100'))
+      assert.strictEqual(primaryCalls.length, 2)
     },
   )
 })

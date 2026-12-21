@@ -306,9 +306,11 @@ test('AC-11: 成功结果携带账号显示名（accountId / uid / metadata.emai
   )
 })
 
-test('AC-12: loader 只回 API Key 不含 cookie', async () => {
+test('AC-12: loader 只回 API Key 与统一 fetch，不含 cookie', async () => {
   const r = await hooks.auth.loader(async () => ({ type: 'api', key: 'K', metadata: { cookie: 'C=1' } }))
-  assert.deepStrictEqual(r, { baseURL: 'https://maas-api.antdigital.com/v1', apiKey: 'K' })
+  assert.strictEqual(r.baseURL, 'https://maas-api.antdigital.com/v1')
+  assert.strictEqual(r.apiKey, 'K')
+  assert.strictEqual(typeof r.fetch, 'function')
   assert.ok(!('cookie' in r))
   assert.deepStrictEqual(await hooks.auth.loader(async () => null), {})
   assert.deepStrictEqual(await hooks.auth.loader(async () => ({})), {})

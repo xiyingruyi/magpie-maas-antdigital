@@ -130,8 +130,7 @@ test('AC-05 登录方法与 prompts', () => {
   for (const p of browser.prompts) {
     assert.strictEqual(p.type, 'password')
     assert.strictEqual(typeof p.validate, 'function')
-    const bad = p.validate('')
-    assert.ok(typeof bad === 'string' && bad.length > 0, '空输入应返回错误文案')
+    assert.strictEqual(p.validate(''), undefined, '浏览器登录 API Key 可留空（登录后自动提取）')
     assert.strictEqual(p.validate('x'), undefined)
   }
 })
@@ -244,9 +243,11 @@ test('AC-11 成功结果携带账号显示名与唯一 uid', async () => {
   })
 })
 
-test('AC-12 loader 只回 API Key 不带 cookie', async () => {
+test('AC-12 loader 只回 API Key 与统一 fetch，不带 cookie', async () => {
   const r = await hooks.auth.loader(async () => ({ type: 'api', key: 'K', metadata: { cookie: 'C=1' } }))
-  assert.deepStrictEqual(r, { baseURL: 'https://maas-api.antdigital.com/v1', apiKey: 'K' })
+  assert.strictEqual(r.baseURL, 'https://maas-api.antdigital.com/v1')
+  assert.strictEqual(r.apiKey, 'K')
+  assert.strictEqual(typeof r.fetch, 'function')
   assert.ok(!('cookie' in r))
   assert.deepStrictEqual(await hooks.auth.loader(async () => null), {})
   assert.deepStrictEqual(await hooks.auth.loader(async () => { throw new Error('x') }), {})
@@ -287,8 +288,8 @@ test('AC-13 provider.models 过滤与行映射', async () => {
       cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
       limit: { context: 1000000, output: 384000 },
       capabilities: {
-        temperature: true, reasoning: false, attachment: false, toolcall: true,
-        input: { text: true, image: false, audio: false, video: false, pdf: false },
+        temperature: true, reasoning: true, attachment: true, toolcall: true,
+        input: { text: true, image: true, audio: false, video: false, pdf: false },
         output: { text: true, image: false, audio: false, video: false, pdf: false },
         interleaved: false,
       },
@@ -299,7 +300,7 @@ test('AC-13 provider.models 过滤与行映射', async () => {
     assert.deepStrictEqual(g.limit, { context: 128000, output: 32000 })
     assert.strictEqual(g.release_date, '2026-11-01')
     assert.strictEqual(g.capabilities.toolcall, true)
-    assert.strictEqual(g.capabilities.reasoning, false)
+    assert.strictEqual(g.capabilities.reasoning, true)
     const v = r['qwen3-vl-plus']
     assert.strictEqual(v.capabilities.attachment, true)
     assert.strictEqual(v.capabilities.input.image, true)
@@ -336,7 +337,7 @@ test('AC-15 models 401/403 → reject 且 signIn expired', async () => {
   })
 })
 
-test('AC-16 models 非鉴权失败 → 原样返回', async () => {
+test('AC-16 models 非鉴权失败 → 保留原列表并标记 fellBack', async () => {
   const sentinel = { legacy: 'keep' }
   const cases = [
     [['/v1/models', () => J(500, { error: 'x' })]],
@@ -347,7 +348,9 @@ test('AC-16 models 非鉴权失败 → 原样返回', async () => {
   for (const routes of cases) {
     await withFetch(routes, async () => {
       const r = await hooks.provider.models({ models: sentinel }, { auth: { key: KEY } })
-      assert.strictEqual(r, sentinel)
+      assert.strictEqual(r.legacy, 'keep')
+      assert.strictEqual(r[_internal.FELL_BACK], true)
+      assert.ok(typeof r[_internal.FELL_BACK_WHY] === 'string' && r[_internal.FELL_BACK_WHY].length > 0)
     })
   }
 })
@@ -365,16 +368,18 @@ test('AC-17 分页 after_id / 去重 / 上限 10 页', async () => {
     const r = await hooks.provider.models({}, { auth: { key: KEY } })
     assert.deepStrictEqual(Object.keys(r).sort(), ['a', 'b'])
     assert.strictEqual(r.a.name, 'A')
-    assert.ok(calls[0].url.endsWith('/v1/models?limit=100'))
-    assert.ok(calls[1].url.includes('after_id=X'), '第二页应带 after_id=X: ' + calls[1].url)
-    assert.ok(calls[1].url.includes('limit=100'))
+    const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+    assert.ok(mCalls[0].url.endsWith('/v1/models?limit=100'))
+    assert.ok(mCalls[1].url.includes('after_id=X'), '第二页应带 after_id=X: ' + mCalls[1].url)
+    assert.ok(mCalls[1].url.includes('limit=100'))
   })
   let n = 0
   await withFetch([
-    ['/v1/models', () => J(200, { data: [{ id: 'p' + (n++) }], has_more: true, last_id: 'L' })],
+    ['/v1/models', () => J(200, { data: [{ id: 'p' + n }], has_more: true, last_id: 'L' + (n++) })],
   ], async (calls) => {
     const r = await hooks.provider.models({}, { auth: { key: KEY } })
-    assert.strictEqual(calls.length, 10, '最多 10 页')
+    const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+    assert.strictEqual(mCalls.length, 10, '最多 10 页')
     assert.strictEqual(Object.keys(r).length, 10)
     assert.ok(r['p9'])
   })
@@ -382,7 +387,8 @@ test('AC-17 分页 after_id / 去重 / 上限 10 页', async () => {
     ['/v1/models', () => J(200, { data: [{ id: 's1' }], has_more: true })],
   ], async (calls) => {
     const r = await hooks.provider.models({}, { auth: { key: KEY } })
-    assert.strictEqual(calls.length, 1, 'has_more 无 last_id 应停止')
+    const mCalls = calls.filter((c) => c.url.includes('/v1/models'))
+    assert.strictEqual(mCalls.length, 1, 'has_more 无 last_id 应停止')
     assert.deepStrictEqual(Object.keys(r), ['s1'])
   })
 })
@@ -407,7 +413,7 @@ test('AC-18 usage 全量成功映射与请求断言', async () => {
     assert.strictEqual(r.error, undefined)
     assert.strictEqual(r.plan, 'Token Plan for Agent')
     assert.strictEqual(r.user, 'u***@example.com')
-    assert.ok(Array.isArray(r.windows) && r.windows.length === 2)
+    assert.ok(Array.isArray(r.windows) && r.windows.length === 4)
     const c = r.windows[0]
     assert.strictEqual(c.name, 'Credits')
     assert.strictEqual(c.used, 12.5)
@@ -511,13 +517,15 @@ test('AC-21 packages/balance 失败静默降级', async () => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9' } }))
     assert.strictEqual(r.signIn, 'renewed')
     assert.ok(!r.error)
-    assert.strictEqual(r.windows.length, 1)
+    assert.strictEqual(r.windows.length, 2)
     const c = r.windows[0]
     assert.strictEqual(c.runsOut, 500)
     const at = Date.parse(c.runsOutAt)
     assert.ok(Math.abs(at - (t0 + 10 * 86400000)) < 5000, 'runsOutAt 应为 now+10d')
     assert.strictEqual(r.until, c.runsOutAt)
-    assert.ok(!r.windows[1], '不应有 Balance 窗口')
+    assert.ok(!r.windows.some((w) => w.name === 'Balance'), '不应有 Balance 窗口')
+    assert.strictEqual(r.windows[1].name, 'P1')
+    assert.strictEqual(r.windows[1].aside, true)
   })
 })
 
@@ -713,6 +721,7 @@ test('AC-31 语法检查', () => {
   assert.doesNotThrow(() => execSync('node --check index.mjs', { cwd: ROOT, stdio: 'pipe' }))
   assert.doesNotThrow(() => execSync('node --check opencode.mjs', { cwd: ROOT, stdio: 'pipe' }))
   assert.doesNotThrow(() => execSync('node --check browser-login.mjs', { cwd: ROOT, stdio: 'pipe' }))
+  assert.doesNotThrow(() => execSync('node --check video.mjs', { cwd: ROOT, stdio: 'pipe' }))
   assert.doesNotThrow(() => execSync('node --check icon.mjs', { cwd: ROOT, stdio: 'pipe' }))
 })
 
@@ -737,7 +746,9 @@ test('AC-33 默认浏览器登录方式与蚂蚁集团官方图标', () => {
   }
   assert.strictEqual(typeof flow.callback, 'function')
   assert.ok(typeof flow.instructions === 'string' && flow.instructions.includes('maas.antdigital.com'))
-  const missing = browser.authorize({})
-  assert.strictEqual(missing.type, 'failed')
-  assert.ok(typeof missing.error === 'string' && missing.error.length > 0)
+  // API Key 留空时同样允许启动默认浏览器登录（登录后自动提取 BY_CREDIT 套餐 Key）
+  const optionalFlow = browser.authorize({})
+  assert.ok(optionalFlow && typeof optionalFlow === 'object')
+  assert.ok(optionalFlow.method === 'auto' || optionalFlow.method === 'code')
+  assert.strictEqual(typeof optionalFlow.callback, 'function')
 })

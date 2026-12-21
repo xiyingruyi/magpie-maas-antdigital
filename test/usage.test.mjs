@@ -232,7 +232,7 @@ test('AC-26: plan 字段', () => {
   assert.strictEqual(r.plan, 'Token Plan for Agent')
 })
 
-test('AC-18/25: buildUsage 完整输出（Credits + Balance 窗口形状）', () => {
+test('AC-18/25: buildUsage 完整输出（Credits + Balance + 本月已消费 + activePackages 窗口形状）', () => {
   const r = bu(
     okOverview(),
     { success: true, data: [{ packageDisplayName: 'P1', remainingCredit: 500, expireTime: '2026-12-31T00:00:00Z' }] },
@@ -255,6 +255,17 @@ test('AC-18/25: buildUsage 完整输出（Credits + Balance 窗口形状）', ()
         runsOut: 500,
       },
       { name: 'Balance', balance: 0, balanceText: '¥0.00', unit: 'CNY', aside: true },
+      { name: '本月已消费 Credits', amount: 10, unit: 'credits', display: '10 credits', aside: true },
+      {
+        name: 'Token Plan for Agent',
+        used: 50,
+        amount: 500,
+        limit: 1000,
+        unit: 'credits',
+        display: '500 / 1000 credits left',
+        runsOutAt: '2026-12-31T00:00:00.000Z',
+        aside: true,
+      },
     ],
     signIn: 'renewed',
   })
@@ -300,7 +311,7 @@ test('AC-18: usage 全量成功映射与请求断言', async () => {
       assert.strictEqual(r.error, undefined)
       assert.strictEqual(r.plan, 'Token Plan for Agent')
       assert.strictEqual(r.user, 'u***@example.com')
-      assert.ok(Array.isArray(r.windows) && r.windows.length === 2)
+      assert.ok(Array.isArray(r.windows) && r.windows.length === 4)
       const c = r.windows[0]
       assert.strictEqual(c.name, 'Credits')
       assert.strictEqual(c.used, 12.5)
@@ -513,7 +524,7 @@ test('AC-20b: 成功读取额度时通过 client.auth.set 缓存 usageCache 快�
       assert.strictEqual(r.signIn, 'renewed')
       assert.strictEqual(writes.length, 1)
       const saved = writes[0].body.metadata.usageCache
-      assert.ok(saved && saved.plan === 'Token Plan for Agent' && saved.windows.length === 2)
+      assert.ok(saved && saved.plan === 'Token Plan for Agent' && saved.windows.length === 4)
       assert.ok(!JSON.stringify(saved).includes(KEY) && !JSON.stringify(saved).includes('SYNTHCOOKIE1234'))
     },
   )
@@ -569,13 +580,15 @@ test('AC-21: packages/balance 失败静默降级', async () => {
       const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9' } }))
       assert.strictEqual(r.signIn, 'renewed')
       assert.ok(!r.error)
-      assert.strictEqual(r.windows.length, 1)
+      assert.strictEqual(r.windows.length, 2)
       const c = r.windows[0]
       assert.strictEqual(c.runsOut, 500)
       const at = Date.parse(c.runsOutAt)
       assert.ok(Math.abs(at - (t0 + 10 * 86400000)) < 5000, 'runsOutAt 应为 now+10d')
       assert.strictEqual(r.until, c.runsOutAt)
-      assert.ok(!r.windows[1], '不应有 Balance 窗口')
+      assert.ok(!r.windows.some((w) => w.name === 'Balance'), '不应有 Balance 窗口')
+      assert.strictEqual(r.windows[1].name, 'P1')
+      assert.strictEqual(r.windows[1].aside, true)
     },
   )
 })

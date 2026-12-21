@@ -12,7 +12,7 @@ const ROOT = dirname(HERE)
 const source = (f) => readFileSync(join(ROOT, f), 'utf8')
 
 test('AC-29: 源码卫生与隐私检查（index.mjs / opencode.mjs / browser-login.mjs / icon.mjs）', () => {
-  for (const f of ['index.mjs', 'opencode.mjs', 'browser-login.mjs', 'icon.mjs']) {
+  for (const f of ['index.mjs', 'opencode.mjs', 'browser-login.mjs', 'video.mjs', 'icon.mjs']) {
     const src = source(f)
     assert.ok(!/console\./.test(src), f + ' 含 console.*')
     assert.ok(!/process\.env/.test(src), f + ' 含 process.env')
@@ -20,7 +20,7 @@ test('AC-29: 源码卫生与隐私检查（index.mjs / opencode.mjs / browser-lo
     assert.ok(!/insecureTLS|rejectUnauthorized\s*:\s*false/.test(src), f + ' 含 TLS 旁路')
     assert.ok(!/1[3-9]\d{9}/.test(src), f + ' 疑似真实手机号')
   }
-  for (const f of ['index.mjs', 'opencode.mjs']) {
+  for (const f of ['index.mjs', 'opencode.mjs', 'video.mjs']) {
     const src = source(f)
     assert.ok(!/[A-Za-z]:\\/.test(src), f + ' 含本机盘符路径')
     const urls = src.match(/https?:\/\/[^\s'"`\\)]+/g) || []
@@ -40,7 +40,7 @@ test('AC-30: package.json 元数据', () => {
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
   assert.strictEqual(pkg.type, 'module')
   assert.strictEqual(pkg.main, './opencode.mjs')
-  for (const f of ['index.mjs', 'opencode.mjs', 'browser-login.mjs', 'icon.mjs', 'README.md', 'LICENSE']) {
+  for (const f of ['index.mjs', 'opencode.mjs', 'browser-login.mjs', 'video.mjs', 'icon.mjs', 'README.md', 'LICENSE']) {
     assert.ok(pkg.files.includes(f), 'files 缺 ' + f)
   }
   for (const k of ['opencode', 'opencode-plugin', 'magpie', 'magpie-plugin', 'antdigital', 'maas']) {
