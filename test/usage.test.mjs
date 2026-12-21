@@ -377,7 +377,7 @@ test('AC-19: tenantId 缺失时先取 userInfo（嵌套/过期/无 tenantId）',
       const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
       assert.strictEqual(r.signIn, 'renewed', 'Cookie 过期但 API Key 仍有效时不得标为 expired')
       assert.strictEqual(r.error, undefined)
-      assert.ok(r.windows.some((w) => w.aside === true && /Cookie/i.test(w.display)))
+      assert.ok(r.windows.some((w) => w.aside === true && /Cookie|过期/i.test(w.name + ' ' + w.display)))
       assert.strictEqual(calls.length, 2)
       assert.strictEqual(calls[1].headers.get('cookie'), null)
     },
@@ -432,7 +432,8 @@ test('AC-20: overview Cookie 过期时的解耦判定（API Key 有效 → renew
       assert.strictEqual(r.windows.length, 2)
       assert.match(r.windows[0].display, /875 \/ 1000 credits left.*cached|缓存/i)
       assert.strictEqual(r.windows[1].aside, true)
-      assert.match(r.windows[1].display, /Cookie/i)
+      assert.match(r.windows[1].name, /Cookie/i)
+      assert.match(r.windows[1].display, /已过期|API Key/)
       assert.strictEqual(calls.length, 2, '只查 overview + /v1/models?limit=1，不再请求 packages/balance')
       assert.strictEqual(calls[0].url, 'https://maas.antdigital.com/api/v1/tenants/t-SECRET9x/credit/plan/overview')
       assert.strictEqual(calls[1].url, 'https://maas-api.antdigital.com/v1/models?limit=1')

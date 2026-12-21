@@ -197,11 +197,9 @@ const MSG_EXPIRED =
 const MSG_COOKIE_EXPIRED_KEEP =
   'AntDigital MaaS: console Cookie expired (API Key check temporarily unavailable). Re-sign in when you want live quota. · AntDigital MaaS 控制台 Cookie 已过期（暂无法校验 API Key 状态），如需查看实时额度请重新登录。'
 
-const MSG_COOKIE_EXPIRED_ASIDE =
-  'Console Cookie expired (API Key OK; re-sign in to refresh quota) · 控制台 Cookie 已过期（模型调用正常，重登可刷新额度）'
+const MSG_COOKIE_EXPIRED_ASIDE = '已过期（API Key 正常，重登可刷新额度）'
 
-const MSG_NO_COOKIE_ASIDE =
-  'API Key active (no console Cookie; quota hidden) · API Key 正常可用（未配置控制台 Cookie，不查额度）'
+const MSG_NO_COOKIE_ASIDE = '未配置（API Key 正常，不查额度）'
 
 const MSG_MISSING_KEY =
   'AntDigital MaaS: missing API Key. Paste the API Key from the console API Key page. · AntDigital MaaS 缺少 API Key，请粘贴控制台 API Key 页面复制的 API Key。'
@@ -692,13 +690,13 @@ const buildFallbackUsage = ({ cache = null, user = '', hasCookie = true } = {}) 
       if (!isPlainObject(w) || typeof w.name !== 'string' || !w.name.trim()) continue
       const copy = { ...w }
       if (copy.name === 'Credits' && typeof copy.display === 'string' && copy.display && !/cached|缓存/i.test(copy.display)) {
-        copy.display = `${copy.display} (cached · 缓存)`
+        copy.display = `${copy.display} (缓存)`
       }
       windows.push(copy)
     }
   }
   windows.push({
-    name: hasCookie ? 'Console Cookie' : 'Credits',
+    name: hasCookie ? '控制台 Cookie' : '额度状态',
     display: hasCookie ? MSG_COOKIE_EXPIRED_ASIDE : MSG_NO_COOKIE_ASIDE,
     aside: true,
   })

@@ -480,7 +480,7 @@ test('AC-20 overview Cookie 过期解耦（API Key 有效 → renewed；API Key 
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' } }))
     assert.strictEqual(r.signIn, 'renewed')
     assert.strictEqual(r.error, undefined)
-    assert.ok(r.windows.some((w) => w.aside === true && /Cookie/i.test(w.display)))
+    assert.ok(r.windows.some((w) => w.aside === true && /Cookie/i.test(w.name) && /已过期|API Key/.test(w.display)))
     assert.strictEqual(calls.length, 2)
   })
   await withFetch([
