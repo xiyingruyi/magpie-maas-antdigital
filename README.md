@@ -44,10 +44,10 @@ magpie plugin add github:xiyingruyi/magpie-maas-antdigital
 
 在输入 API Key 时，Magpie 会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
 
-### 方式 A：API Key 登录（Cookie 可选，留空照常对话）
+### 方式 A：API Key 登录（Cookie 仅用于额度查询，留空照常对话）
 
 1. 到控制台 **API Key** 页面复制一把 API Key（推理用），记为 `<apiKey>`。
-2. 在 Magpie 界面登录 `Maas AntDigital`，选择 **“API Key 登录（Cookie 可选，留空照常对话）”**，粘贴 `<apiKey>`；第二个输入框 `<cookie>` **可留空**直接登录（不查额度，永不因控制台 Cookie 过期提示重登）；如需查看积分额度，也可直接粘贴控制台完整 `Cookie` 请求头。
+2. 在 Magpie 界面登录 `Maas AntDigital`，选择 **“API Key 登录（Cookie 仅用于额度查询，留空照常对话）”**，粘贴 `<apiKey>`；第二个输入框 `<cookie>` **可留空**直接登录（不查额度，永不因控制台 Cookie 过期提示重登）；如需查看积分额度，也可直接粘贴控制台完整 `Cookie` 请求头。
 
 ### 方式 B：API Key + 默认浏览器登录控制台（自动获取 Cookie）
 

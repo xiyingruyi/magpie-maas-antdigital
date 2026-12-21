@@ -317,7 +317,7 @@ const optionalValidator = () => undefined
 
 const loginMethod = {
   type: 'api',
-  label: 'API Key 登录（Cookie 可选，留空照常对话）',
+  label: 'API Key 登录（Cookie 仅用于额度查询，留空照常对话）',
   prompts: [
     {
       type: 'password',
@@ -330,7 +330,7 @@ const loginMethod = {
       type: 'password',
       key: 'cookie',
       message:
-        'Optional console Cookie for maas.antdigital.com (leave empty to chat without quota). · 可选：控制台 Cookie（留空也能正常对话，仅提示无额度读数）。',
+        'Optional console Cookie for quota only (leave empty to chat normally). · 可选：控制台 Cookie（仅用于额度查询，留空照常对话）。',
       placeholder: '<optional: paste Cookie header for quota>',
       validate: optionalValidator,
     },
