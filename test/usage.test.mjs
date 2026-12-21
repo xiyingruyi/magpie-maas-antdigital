@@ -256,7 +256,7 @@ test('AC-18/25: buildUsage 完整输出（Credits + Balance 窗口形状）', ()
       },
       { name: 'Balance', balance: 0, balanceText: '¥0.00', unit: 'CNY', aside: true },
     ],
-    signIn: 'kept',
+    signIn: 'renewed',
   })
 })
 
@@ -296,7 +296,7 @@ test('AC-18: usage 全量成功映射与请求断言', async () => {
         key: KEY,
         metadata: { cookie: COOKIE, tenantId: 't-9', user: 'u***@example.com' },
       }))
-      assert.strictEqual(r.signIn, 'kept')
+      assert.strictEqual(r.signIn, 'renewed')
       assert.strictEqual(r.error, undefined)
       assert.strictEqual(r.plan, 'Token Plan for Agent')
       assert.strictEqual(r.user, 'u***@example.com')
@@ -354,13 +354,34 @@ test('AC-19: tenantId 缺失时先取 userInfo（嵌套/过期/无 tenantId）',
       assert.strictEqual(r.user, 'N', 'user 缺失时用 userInfo 掩码标签')
     },
   )
-  await withFetch([['/onexapi/common/spi/userInfo', () => J(403, F13)]], async (calls) => {
-    const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
-    assert.strictEqual(r.signIn, 'expired')
-    assert.deepStrictEqual(r.windows, [])
-    assert.ok(r.error && r.error.length <= 300)
-    assert.strictEqual(calls.length, 1)
-  })
+  await withFetch(
+    [
+      ['/onexapi/common/spi/userInfo', () => J(403, F13)],
+      ['/v1/models?limit=1', () => J(401, { error: { message: 'bad key' } })],
+    ],
+    async (calls) => {
+      const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
+      assert.strictEqual(r.signIn, 'expired')
+      assert.deepStrictEqual(r.windows, [])
+      assert.ok(r.error && r.error.length <= 300)
+      assert.strictEqual(calls.length, 2)
+      assert.strictEqual(calls[1].headers.get('cookie'), null, '校验 API Key 不得携带 Cookie')
+    },
+  )
+  await withFetch(
+    [
+      ['/onexapi/common/spi/userInfo', () => J(403, F13)],
+      ['/v1/models?limit=1', () => J(200, { data: [{ id: 'deepseek-v4.1-flash-1214' }] })],
+    ],
+    async (calls) => {
+      const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
+      assert.strictEqual(r.signIn, 'renewed', 'Cookie 过期但 API Key 仍有效时不得标为 expired')
+      assert.strictEqual(r.error, undefined)
+      assert.ok(r.windows.some((w) => w.aside === true && /Cookie/i.test(w.display)))
+      assert.strictEqual(calls.length, 2)
+      assert.strictEqual(calls[1].headers.get('cookie'), null)
+    },
+  )
   await withFetch([['/onexapi/common/spi/userInfo', () => J(200, { success: true, data: { foo: 'bar' } })]], async (calls) => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
     assert.strictEqual(r.signIn, 'kept')
@@ -377,24 +398,147 @@ test('AC-19: tenantId 缺失时先取 userInfo（嵌套/过期/无 tenantId）',
   })
 })
 
-test('AC-20: overview 过期 → expired、脱敏、只发 1 次请求', async () => {
-  await withFetch([['/credit/plan/overview', () => J(403, F13)]], async (calls) => {
-    const r = await hooks.auth.usage(async () => ({
-      type: 'api',
-      key: KEY,
-      metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' },
-    }))
-    assert.strictEqual(r.signIn, 'expired')
-    assert.deepStrictEqual(r.windows, [])
-    assert.ok(r.error)
-    assert.match(r.error, /cookie/i)
-    assert.match(r.error, /expired|失效|过期|sign/i)
-    for (const secret of ['SECRET9x', 'SYNTHCOOKIE1234', 'SYNTHSESS99', KEY]) {
-      assert.ok(!r.error.includes(secret), 'error 泄漏 ' + secret)
-    }
-    assert.ok(r.error.length <= 300)
-    assert.strictEqual(calls.length, 1, 'overview 过期后不得再请求 packages/balance')
-    assert.strictEqual(calls[0].url, 'https://maas.antdigital.com/api/v1/tenants/t-SECRET9x/credit/plan/overview')
+test('AC-20: overview Cookie 过期时的解耦判定（API Key 有效 → renewed + 缓存快照；API Key 401/403 → expired；网络异常 → kept）', async () => {
+  // 1) Cookie 过期 + API Key 依然 200 → signIn: 'renewed'，保留上次缓存额度 + 温和提示，且不把 Cookie 发到推理域名
+  await withFetch(
+    [
+      ['/credit/plan/overview', () => J(403, F13)],
+      ['/v1/models?limit=1', () => J(200, { data: [{ id: 'deepseek-v4.1-flash-1214' }] })],
+    ],
+    async (calls) => {
+      const r = await hooks.auth.usage(async () => ({
+        type: 'api',
+        key: KEY,
+        accountId: 'a***@example.com',
+        metadata: {
+          cookie: COOKIE,
+          tenantId: 't-SECRET9x',
+          user: 'a***@example.com',
+          usageCache: {
+            plan: '邀请奖励(推荐人)',
+            until: '2026-12-31T00:00:00.000Z',
+            windows: [
+              { name: 'Credits', used: 12.5, amount: 125, limit: 1000, unit: 'credits', display: '875 / 1000 credits left' },
+            ],
+            updatedAt: '2026-12-20T00:00:00.000Z',
+          },
+        },
+      }))
+      assert.strictEqual(r.signIn, 'renewed')
+      assert.strictEqual(r.error, undefined)
+      assert.strictEqual(r.plan, '邀请奖励(推荐人)')
+      assert.strictEqual(r.user, 'a***@example.com')
+      assert.strictEqual(r.until, '2026-12-31T00:00:00.000Z')
+      assert.strictEqual(r.windows.length, 2)
+      assert.match(r.windows[0].display, /875 \/ 1000 credits left.*cached|缓存/i)
+      assert.strictEqual(r.windows[1].aside, true)
+      assert.match(r.windows[1].display, /Cookie/i)
+      assert.strictEqual(calls.length, 2, '只查 overview + /v1/models?limit=1，不再请求 packages/balance')
+      assert.strictEqual(calls[0].url, 'https://maas.antdigital.com/api/v1/tenants/t-SECRET9x/credit/plan/overview')
+      assert.strictEqual(calls[1].url, 'https://maas-api.antdigital.com/v1/models?limit=1')
+      assert.strictEqual(calls[1].headers.get('cookie'), null, '推理域名不得携带 Cookie')
+      assert.strictEqual(calls[1].headers.get('authorization'), 'Bearer ' + KEY)
+    },
+  )
+
+  // 2) Cookie 过期 + API Key 也被拒 (401) → 真正返回 expired 并脱敏
+  await withFetch(
+    [
+      ['/credit/plan/overview', () => J(403, F13)],
+      ['/v1/models?limit=1', () => J(401, { error: { message: 'invalid ' + KEY } })],
+    ],
+    async (calls) => {
+      const r = await hooks.auth.usage(async () => ({
+        type: 'api',
+        key: KEY,
+        metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' },
+      }))
+      assert.strictEqual(r.signIn, 'expired')
+      assert.deepStrictEqual(r.windows, [])
+      assert.ok(r.error)
+      assert.match(r.error, /API Key/i)
+      for (const secret of ['SECRET9x', 'SYNTHCOOKIE1234', 'SYNTHSESS99', KEY]) {
+        assert.ok(!r.error.includes(secret), 'error 泄漏 ' + secret)
+      }
+      assert.ok(r.error.length <= 300)
+      assert.strictEqual(calls.length, 2)
+    },
+  )
+
+  // 3) Cookie 过期 + 校验 API Key 网络抖动 → kept（绝不误标已退出）
+  await withFetch(
+    [
+      ['/credit/plan/overview', () => J(403, F13)],
+      ['/v1/models?limit=1', () => { throw new Error('net down') }],
+    ],
+    async () => {
+      const r = await hooks.auth.usage(async () => ({
+        type: 'api',
+        key: KEY,
+        metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' },
+      }))
+      assert.strictEqual(r.signIn, 'kept')
+      assert.deepStrictEqual(r.windows, [])
+      assert.ok(r.error && r.error.length <= 300)
+    },
+  )
+})
+
+test('AC-20b: 成功读取额度时通过 client.auth.set 缓存 usageCache 快照，供 Cookie 过期后展示', async () => {
+  const writes = []
+  const pluginWithClient = await AntdigitalAuthPlugin({
+    client: {
+      auth: {
+        set: async (arg) => {
+          writes.push(arg)
+        },
+      },
+    },
+  })
+  await withFetch(
+    [
+      ['/credit/plan/overview', () => J(200, okOverview())],
+      ['/credit/plan/packages', () => J(200, { success: true, data: [] })],
+      ['/balance', () => J(200, { success: true, data: { balance: '12.50', currencyValue: '156' } })],
+    ],
+    async () => {
+      const r = await pluginWithClient.auth.usage(async () => ({
+        type: 'api',
+        key: KEY,
+        accountId: 'u***@example.com',
+        uid: 't-9',
+        metadata: { cookie: COOKIE, tenantId: 't-9', email: 'u***@example.com', user: 'u***@example.com' },
+      }))
+      assert.strictEqual(r.signIn, 'renewed')
+      assert.strictEqual(writes.length, 1)
+      const saved = writes[0].body.metadata.usageCache
+      assert.ok(saved && saved.plan === 'Token Plan for Agent' && saved.windows.length === 2)
+      assert.ok(!JSON.stringify(saved).includes(KEY) && !JSON.stringify(saved).includes('SYNTHCOOKIE1234'))
+    },
+  )
+})
+
+test('AC-20c: 仅 API Key 登录（免 Cookie）与无 Cookie usage 校验', async () => {
+  await withFetch([['/v1/models?limit=1', () => J(200, { data: [{ id: 'm1' }] })]], async (calls) => {
+    const res = await _internal.authorizeApiKeyOnly({ apiKey: KEY })
+    assert.strictEqual(res.type, 'success')
+    assert.strictEqual(res.key, KEY)
+    assert.deepStrictEqual(res.metadata, {})
+    assert.strictEqual(calls.length, 1)
+  })
+  await withFetch([['/v1/models?limit=1', () => J(401, { error: 'bad' })]], async () => {
+    const res = await _internal.authorizeApiKeyOnly({ apiKey: KEY })
+    assert.strictEqual(res.type, 'failed')
+    assert.ok(!res.error.includes(KEY))
+  })
+  await withFetch([['/v1/models?limit=1', () => J(200, { data: [{ id: 'm1' }] })]], async (calls) => {
+    const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: {} }))
+    assert.strictEqual(r.signIn, 'renewed')
+    assert.strictEqual(r.error, undefined)
+    assert.strictEqual(r.windows.length, 1)
+    assert.strictEqual(r.windows[0].aside, true)
+    assert.strictEqual(calls.length, 1)
+    assert.strictEqual(calls[0].url, 'https://maas-api.antdigital.com/v1/models?limit=1')
   })
 })
 
@@ -421,7 +565,7 @@ test('AC-21: packages/balance 失败静默降级', async () => {
     ],
     async () => {
       const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9' } }))
-      assert.strictEqual(r.signIn, 'kept')
+      assert.strictEqual(r.signIn, 'renewed')
       assert.ok(!r.error)
       assert.strictEqual(r.windows.length, 1)
       const c = r.windows[0]
@@ -443,7 +587,7 @@ test('AC-21b: packages/balance 网络失败同样静默降级', async () => {
     ],
     async () => {
       const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9' } }))
-      assert.strictEqual(r.signIn, 'kept')
+      assert.strictEqual(r.signIn, 'renewed')
       assert.ok(!r.error)
       assert.strictEqual(r.windows.length, 1)
       assert.strictEqual(r.windows[0].name, 'Credits')
@@ -451,10 +595,10 @@ test('AC-21b: packages/balance 网络失败同样静默降级', async () => {
   )
 })
 
-test('usage 错误路径：无 cookie / getAuth 异常 / overview 失败 / shape 异常', async () => {
-  // 无 cookie：不发请求
+test('usage 错误路径：无 cookie 且无 key / getAuth 异常 / overview 失败 / shape 异常', async () => {
+  // 无 cookie 且无 key：不发请求
   await withFetch([['/', () => J(200, {})]], async (calls) => {
-    const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: {} }))
+    const r = await hooks.auth.usage(async () => ({ type: 'api', key: '', metadata: {} }))
     assert.strictEqual(r.signIn, 'kept')
     assert.deepStrictEqual(r.windows, [])
     assert.match(r.error, /cookie/i)

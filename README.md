@@ -20,7 +20,7 @@ OpenCode / Magpie 供应商插件：为 **AntDigital MaaS（蚂蚁数科 DTMaaS�
 - Magpie「额度」页显示 **Credits** 窗口（已用百分比、已用/总额、剩余、最早到期时间）与 **Balance** 窗口（按量付费余额）。
 - 模型列表自动从 MaaS 接口拉取并过滤非对话模型（embedding / rerank / tts / asr / 图像 / 视频等）。
 - 聊天走 OpenAI 兼容 Chat Completions（`@ai-sdk/openai-compatible`）。
-- Cookie 失效时返回 `signIn: "expired"`，在 Magpie 中提示重新登录。
+- **推理 API Key 与控制台 Cookie 解耦**：控制台网页 Cookie 约 24 小时过期后，插件先校验永久 API Key 是否仍有效；若 API Key 正常（HTTP 200），不再将整个账号标红为「已退出登录 / 需要重新登录」（返回 `signIn: "renewed"`），并在额度区保留上次缓存快照与温和提示；仅当 API Key 本身被拒（401/403）时才标为 `signIn: "expired"`。
 - 不做自动签到（该供应商没有签到功能），不做 AK/SK OpenAPI 查询。
 
 ## 安装
@@ -40,7 +40,7 @@ magpie plugin add github:xiyingruyi/magpie-maas-antdigital
 
 ## 登录
 
-插件提供两种登录方式（同一个供应商，二选一即可）。在输入 API Key 时，Magpie 也会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
+插件提供三种登录方式（同一个供应商，按需任选其一）。在输入 API Key 时，Magpie 也会在输入框旁提供「获取密钥 ↗」入口，用系统默认浏览器直达 `https://maas.antdigital.com/console/apiKey`。
 
 ### 方式 A（推荐）：API Key + 默认浏览器登录控制台
 
@@ -67,7 +67,14 @@ magpie quota
 1. 在已登录 `https://maas.antdigital.com` 的浏览器里，打开开发者工具 → Network → 任选一个已登录后的控制台请求 → Request Headers → 复制**完整的** `Cookie` 请求头（应包含 `authorization=hmac%20…`、`ALIPAYJSESSIONID` 等多项；单独只贴 `ALIPAYJSESSIONID` 无法通过控制台校验），记为 `<cookie>`。
 2. 登录时选择 **“AntDigital MaaS (API Key + 手动粘贴 Cookie，备用)”**，按提示粘贴 `<apiKey>` 与 `<cookie>`。
 
-两种方式登录时都会先校验 API Key（请求模型列表），再校验 Cookie 并自动读取 `tenantId`；任何失败都会给出明确原因且不会回显凭据。
+### 方式 C（免 Cookie）：仅 API Key 登录
+
+如果你不需要在 Magpie 里查看实时积分进度条，只想长久挂机、永不因 24 小时控制台 Cookie 过期而续期：
+
+1. 登录时选择 **“AntDigital MaaS (仅 API Key，免 Cookie，不查额度)”**，仅粘贴 `<apiKey>` 即可。
+2. 登录后直接拉取模型并正常对话，额度区显示 API Key 正常可用，不再触发控制台 Cookie 过期提示。
+
+前两种方式登录时都会先校验 API Key（请求模型列表），再校验 Cookie 并自动读取 `tenantId`；任何失败都会给出明确原因且不会回显凭据。
 
 ## 数据与隐私
 
@@ -112,7 +119,7 @@ magpie quota
 - **Firefox 自动登录提示未开启调试端口**：WebDriver BiDi `storage.getCookies` 需要 Firefox 124 及以上版本；旧版 Firefox 请升级或改用方式 B。
 - **浏览器登录窗口被关闭 / 超时（5 分钟）**：重新登录并重试，或改用“手动粘贴 Cookie”（方式 B）。
 - **浏览器登录后显示未取得有效登录态**：确认在浏览器里已登录成功并能看到控制台 API Key 页面，再重试。
-- **Cookie 过期/失效**：控制台返回 403（`errorCode: 10002`、`Forbidden`、`verifyUserSession failed`）时，额度卡片会提示登录失效（`signIn: "expired"`）。重新在默认浏览器登录 `maas.antdigital.com` 并更新登录即可。
+- **Cookie 过期/失效**：蚂蚁控制台网页 Cookie 服务端约 24 小时过期（返回 403 / `errorCode: 10002`）。此时插件会自动校验你的推理 API Key：若 API Key 仍有效（200），**不会**将账号标记为「已退出登录」，模型可继续正常调用，额度区展示上次缓存快照与续期提示；想看实时最新积分时再点「重新登录」刷新一次 Cookie 即可。只有当 API Key 本身也被拒（401/403）时，才会返回 `signIn: "expired"`。
 - **API Key 被拒**：模型列表请求返回 401/403 时会提示 API Key 被拒绝（并标记需要重新登录）。请确认粘贴的是控制台 API Key 页面生成的 Key，且没有多余空格。
 - **只贴了 ALIPAYJSESSIONID**：控制台校验需要完整 Cookie 请求头（含 `authorization=hmac%20…` 等），单独一个会话 Cookie 无效。
 - **模型列表为空**：确认 API Key 有效且网络可达 `maas-api.antdigital.com`；若接口失败，插件会保留 Magpie 里已有的原始模型列表（不覆盖）。

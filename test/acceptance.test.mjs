@@ -111,7 +111,7 @@ test('AC-04 config 声明且不覆盖既有配置', async () => {
 })
 
 test('AC-05 登录方法与 prompts', () => {
-  assert.strictEqual(hooks.auth.methods.length, 2)
+  assert.strictEqual(hooks.auth.methods.length, 3)
   const browser = hooks.auth.methods[0]
   assert.strictEqual(browser.type, 'oauth')
   assert.strictEqual(typeof browser.authorize, 'function')
@@ -401,7 +401,7 @@ test('AC-18 usage 全量成功映射与请求断言', async () => {
     ['/balance', () => J(200, { success: true, data: { balance: '12.50', currencyValue: '156' } })],
   ], async (calls) => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9', user: 'u***@example.com' } }))
-    assert.strictEqual(r.signIn, 'kept')
+    assert.strictEqual(r.signIn, 'renewed')
     assert.strictEqual(r.error, undefined)
     assert.strictEqual(r.plan, 'Token Plan for Agent')
     assert.strictEqual(r.user, 'u***@example.com')
@@ -454,11 +454,12 @@ test('AC-19 tenantId 缺失时补取 userInfo', async () => {
   })
   await withFetch([
     ['/onexapi/common/spi/userInfo', () => J(403, F13)],
+    ['/v1/models?limit=1', () => J(401, { error: 'bad' })],
   ], async (calls) => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE } }))
     assert.strictEqual(r.signIn, 'expired')
     assert.deepStrictEqual(r.windows, [])
-    assert.strictEqual(calls.length, 1)
+    assert.strictEqual(calls.length, 2)
   })
   await withFetch([
     ['/onexapi/common/spi/userInfo', () => J(200, { success: true, data: { foo: 'bar' } })],
@@ -471,20 +472,30 @@ test('AC-19 tenantId 缺失时补取 userInfo', async () => {
   })
 })
 
-test('AC-20 overview 过期 → expired 且脱敏', async () => {
+test('AC-20 overview Cookie 过期解耦（API Key 有效 → renewed；API Key 401 → expired 且脱敏）', async () => {
   await withFetch([
     ['/credit/plan/overview', () => J(403, F13)],
+    ['/v1/models?limit=1', () => J(200, { data: [{ id: 'm1' }] })],
+  ], async (calls) => {
+    const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' } }))
+    assert.strictEqual(r.signIn, 'renewed')
+    assert.strictEqual(r.error, undefined)
+    assert.ok(r.windows.some((w) => w.aside === true && /Cookie/i.test(w.display)))
+    assert.strictEqual(calls.length, 2)
+  })
+  await withFetch([
+    ['/credit/plan/overview', () => J(403, F13)],
+    ['/v1/models?limit=1', () => J(401, { error: 'bad ' + KEY })],
   ], async (calls) => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-SECRET9x' } }))
     assert.strictEqual(r.signIn, 'expired')
     assert.deepStrictEqual(r.windows, [])
     assert.ok(r.error)
-    assert.match(r.error, /cookie/i)
-    assert.match(r.error, /expired|失效|过期|sign/i)
+    assert.match(r.error, /API Key/i)
     for (const secret of ['SECRET9x', 'TESTCOOKIE9f2e', 'TESTSESS77aa', KEY]) {
       assert.ok(!r.error.includes(secret), 'error 泄漏 ' + secret)
     }
-    assert.strictEqual(calls.length, 1)
+    assert.strictEqual(calls.length, 2)
   })
 })
 
@@ -496,7 +507,7 @@ test('AC-21 packages/balance 失败静默降级', async () => {
     ['/balance', () => J(500, { error: 'x' })],
   ], async () => {
     const r = await hooks.auth.usage(async () => ({ type: 'api', key: KEY, metadata: { cookie: COOKIE, tenantId: 't-9' } }))
-    assert.strictEqual(r.signIn, 'kept')
+    assert.strictEqual(r.signIn, 'renewed')
     assert.ok(!r.error)
     assert.strictEqual(r.windows.length, 1)
     const c = r.windows[0]

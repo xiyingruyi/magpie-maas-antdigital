@@ -194,6 +194,15 @@ const requiredValidator = (what) => (value) => {
 const MSG_EXPIRED =
   'AntDigital MaaS: the console sign-in expired — sign in again with a fresh cookie from maas.antdigital.com. · AntDigital MaaS 控制台登录已失效，请重新登录 maas.antdigital.com 并粘贴新的 Cookie。'
 
+const MSG_COOKIE_EXPIRED_KEEP =
+  'AntDigital MaaS: console Cookie expired (API Key check temporarily unavailable). Re-sign in when you want live quota. · AntDigital MaaS 控制台 Cookie 已过期（暂无法校验 API Key 状态），如需查看实时额度请重新登录。'
+
+const MSG_COOKIE_EXPIRED_ASIDE =
+  'Console Cookie expired (API Key OK; re-sign in to refresh quota) · 控制台 Cookie 已过期（模型调用正常，重登可刷新额度）'
+
+const MSG_NO_COOKIE_ASIDE =
+  'API Key active (no console Cookie; quota hidden) · API Key 正常可用（未配置控制台 Cookie，不查额度）'
+
 const MSG_MISSING_KEY =
   'AntDigital MaaS: missing API Key. Paste the API Key from the console API Key page. · AntDigital MaaS 缺少 API Key，请粘贴控制台 API Key 页面复制的 API Key。'
 
@@ -296,6 +305,28 @@ const authorize = async (inputs) => {
   return { type: 'success', key: apiKey, accountId, uid: tenantId, metadata }
 }
 
+const authorizeApiKeyOnly = async (inputs) => {
+  const rawApiKey = inputs && typeof inputs === 'object' ? inputs.apiKey : ''
+  const apiKey = normalizeApiKey(rawApiKey)
+  if (!apiKey) return { type: 'failed', error: boundedError(MSG_MISSING_KEY, [apiKey]) }
+
+  const keyCheck = await fetchJson(
+    LOGIN_MODELS_URL,
+    { accept: 'application/json', authorization: 'Bearer ' + apiKey, 'user-agent': SOURCE },
+    TIMEOUT,
+  )
+  if (keyCheck.status === 401 || keyCheck.status === 403) {
+    return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [apiKey]) }
+  }
+  if (keyCheck.networkError) {
+    return { type: 'failed', error: boundedError(MSG_CONSOLE_NETWORK, [apiKey]) }
+  }
+  if (!keyCheck.ok) {
+    return { type: 'failed', error: boundedError(msgBadKey(keyCheck.status), [apiKey]) }
+  }
+  return { type: 'success', key: apiKey, metadata: {} }
+}
+
 const loginMethod = {
   type: 'api',
   label: 'AntDigital MaaS (API Key + 手动粘贴 Cookie，备用)',
@@ -317,6 +348,22 @@ const loginMethod = {
     },
   ],
   authorize,
+}
+
+const apiKeyOnlyMethod = {
+  type: 'api',
+  label: 'AntDigital MaaS (仅 API Key，免 Cookie，不查额度)',
+  prompts: [
+    {
+      type: 'password',
+      key: 'apiKey',
+      message:
+        'AntDigital MaaS API Key (console API Key page; no Cookie needed, never expires on console session). · 粘贴 AntDigital MaaS API Key（免 Cookie，不因控制台会话过期提示重登）。',
+      placeholder: '<your MaaS API Key>',
+      validate: requiredValidator('API Key'),
+    },
+  ],
+  authorize: authorizeApiKeyOnly,
 }
 
 const browserAuthorizeFlow = (inputs, deps = {}) => {
@@ -602,7 +649,64 @@ const buildUsage = ({ overview, packages = null, balance = null, user = '', now 
   if (typeof user === 'string' && user.trim()) out.user = user.trim()
   if (exp.at) out.until = exp.at
   out.windows = windows
-  out.signIn = 'kept'
+  out.signIn = 'renewed'
+  return out
+}
+
+const verifyApiKeyAlive = async (apiKey) => {
+  const key = normalizeApiKey(apiKey)
+  if (!key) return { state: 'missing', status: 0 }
+  const res = await fetchJson(
+    LOGIN_MODELS_URL,
+    { accept: 'application/json', authorization: 'Bearer ' + key, 'user-agent': SOURCE },
+    TIMEOUT,
+  )
+  if (res.status === 401 || res.status === 403) return { state: 'invalid', status: res.status }
+  if (res.ok) return { state: 'valid', status: res.status }
+  return { state: 'unknown', status: res.status }
+}
+
+const buildUsageSnapshot = (usageResult, now = Date.now()) => {
+  if (!isPlainObject(usageResult) || !Array.isArray(usageResult.windows) || usageResult.windows.length === 0) {
+    return null
+  }
+  const windows = usageResult.windows
+    .filter((w) => isPlainObject(w) && typeof w.name === 'string' && w.name.trim())
+    .map((w) => ({ ...w }))
+  if (windows.length === 0) return null
+  const snap = {
+    plan: text(usageResult.plan) || 'Token Plan for Agent',
+    windows,
+    updatedAt: new Date(now).toISOString(),
+  }
+  if (text(usageResult.until)) snap.until = text(usageResult.until)
+  return snap
+}
+
+const buildFallbackUsage = ({ cache = null, user = '', hasCookie = true } = {}) => {
+  const hasCache = isPlainObject(cache) && Array.isArray(cache.windows) && cache.windows.length > 0
+  const plan = (hasCache && text(cache.plan)) || 'Token Plan for Agent'
+  const windows = []
+  if (hasCache) {
+    for (const w of cache.windows) {
+      if (!isPlainObject(w) || typeof w.name !== 'string' || !w.name.trim()) continue
+      const copy = { ...w }
+      if (copy.name === 'Credits' && typeof copy.display === 'string' && copy.display && !/cached|缓存/i.test(copy.display)) {
+        copy.display = `${copy.display} (cached · 缓存)`
+      }
+      windows.push(copy)
+    }
+  }
+  windows.push({
+    name: hasCookie ? 'Console Cookie' : 'Credits',
+    display: hasCookie ? MSG_COOKIE_EXPIRED_ASIDE : MSG_NO_COOKIE_ASIDE,
+    aside: true,
+  })
+  const out = { plan }
+  if (typeof user === 'string' && user.trim()) out.user = user.trim()
+  if (hasCache && text(cache.until)) out.until = text(cache.until)
+  out.windows = windows
+  out.signIn = 'renewed'
   return out
 }
 
@@ -748,9 +852,6 @@ const makeUsage = (authClient) => async (getAuth) => {
   const apiKey = normalizeApiKey(auth && auth.key)
   const cookie = typeof meta.cookie === 'string' ? meta.cookie.trim() : ''
   const secrets = [cookie, apiKey, typeof meta.tenantId === 'string' ? meta.tenantId : '']
-  if (!cookie) {
-    return { windows: [], error: boundedError(MSG_USAGE_NO_COOKIE, secrets), signIn: 'kept' }
-  }
   let tenantId = typeof meta.tenantId === 'string' ? meta.tenantId.trim() : ''
   const hasAccountId = Boolean(auth && typeof auth.accountId === 'string' && auth.accountId.trim())
   const hasMetaEmail = Boolean(typeof meta.email === 'string' && meta.email.trim())
@@ -759,11 +860,42 @@ const makeUsage = (authClient) => async (getAuth) => {
     (typeof meta.email === 'string' && meta.email.trim()) ||
     (auth && typeof auth.accountId === 'string' && auth.accountId.trim()) ||
     ''
+  const cache = isPlainObject(meta.usageCache) ? meta.usageCache : null
+
+  const handleCookieUnavailable = async (hasCookie) => {
+    const keyRes = await verifyApiKeyAlive(apiKey)
+    if (keyRes.state === 'invalid') {
+      return { windows: [], error: boundedError(msgBadKey(keyRes.status), secrets), signIn: 'expired' }
+    }
+    if (keyRes.state === 'valid') {
+      const displayUser = accountDisplayName(user, tenantId) || user
+      return buildFallbackUsage({ cache, user: displayUser, hasCookie })
+    }
+    if (keyRes.state === 'missing') {
+      return {
+        windows: [],
+        error: boundedError(hasCookie ? MSG_EXPIRED : MSG_USAGE_NO_COOKIE, secrets),
+        signIn: hasCookie ? 'expired' : 'kept',
+      }
+    }
+    return {
+      windows: [],
+      error: boundedError(hasCookie ? MSG_COOKIE_EXPIRED_KEEP : MSG_USAGE_NO_COOKIE, secrets),
+      signIn: 'kept',
+    }
+  }
+
+  if (!cookie) {
+    if (!apiKey) {
+      return { windows: [], error: boundedError(MSG_USAGE_NO_COOKIE, secrets), signIn: 'kept' }
+    }
+    return handleCookieUnavailable(false)
+  }
 
   if (!tenantId) {
     const info = await fetchJson(CONSOLE_BASE + USER_INFO_PATH, consoleHeaders(cookie), USAGE_TIMEOUT)
     if (isExpired(info.status, info.body)) {
-      return { windows: [], error: boundedError(MSG_EXPIRED, secrets), signIn: 'expired' }
+      return handleCookieUnavailable(true)
     }
     if (info.networkError) {
       return { windows: [], error: boundedError(MSG_USAGE_UNREACHABLE, secrets), signIn: 'kept' }
@@ -781,7 +913,7 @@ const makeUsage = (authClient) => async (getAuth) => {
   const base = CONSOLE_BASE + '/api/v1/tenants/' + encodeURIComponent(tenantId)
   const ov = await fetchJson(base + '/credit/plan/overview', consoleHeaders(cookie), USAGE_TIMEOUT)
   if (isExpired(ov.status, ov.body)) {
-    return { windows: [], error: boundedError(MSG_EXPIRED, secrets), signIn: 'expired' }
+    return handleCookieUnavailable(true)
   }
   if (ov.networkError) {
     return { windows: [], error: boundedError(MSG_USAGE_UNREACHABLE, secrets), signIn: 'kept' }
@@ -794,16 +926,26 @@ const makeUsage = (authClient) => async (getAuth) => {
     fetchJson(base + '/balance', consoleHeaders(cookie), USAGE_TIMEOUT),
   ])
   const accountId = accountDisplayName(user, tenantId)
-  if (accountId && (!hasAccountId || !hasMetaEmail) && auth && authClient && typeof authClient.set === 'function') {
+  const packagesBody = pk && pk.ok ? pk.body : null
+  const balanceBody = bal && bal.ok ? bal.body : null
+  const now = Date.now()
+  const result = buildUsage({ overview: ov.body, packages: packagesBody, balance: balanceBody, user: accountId || user, now })
+  const snapshot = !result.error ? buildUsageSnapshot(result, now) : null
+  const needBackfill = Boolean(accountId && (!hasAccountId || !hasMetaEmail))
+  const prevCacheJson = cache ? JSON.stringify({ plan: cache.plan, until: cache.until, windows: cache.windows }) : ''
+  const nextCacheJson = snapshot ? JSON.stringify({ plan: snapshot.plan, until: snapshot.until, windows: snapshot.windows }) : ''
+  const needCacheSave = Boolean(snapshot && prevCacheJson !== nextCacheJson)
+  if ((needBackfill || needCacheSave) && auth && authClient && typeof authClient.set === 'function') {
     const nextAuth = {
       ...auth,
-      accountId,
-      uid: tenantId,
+      ...(accountId ? { accountId } : {}),
+      ...(tenantId ? { uid: tenantId } : {}),
       metadata: {
         ...meta,
-        tenantId,
-        email: accountId,
+        ...(tenantId ? { tenantId } : {}),
+        ...(accountId ? { email: accountId } : {}),
         ...(user ? { user } : {}),
+        ...(snapshot ? { usageCache: snapshot } : {}),
       },
     }
     try {
@@ -812,9 +954,7 @@ const makeUsage = (authClient) => async (getAuth) => {
       /* best-effort backfill */
     }
   }
-  const packagesBody = pk && pk.ok ? pk.body : null
-  const balanceBody = bal && bal.ok ? bal.body : null
-  return buildUsage({ overview: ov.body, packages: packagesBody, balance: balanceBody, user: accountId || user, now: Date.now() })
+  return result
 }
 
 export const AntdigitalAuthPlugin = async (input) => ({
@@ -823,7 +963,7 @@ export const AntdigitalAuthPlugin = async (input) => ({
     provider: ID,
     icon: ICON,
     keysUrl: LOGIN_PAGE_URL,
-    methods: [makeBrowserMethod(), loginMethod],
+    methods: [makeBrowserMethod(), loginMethod, apiKeyOnlyMethod],
     loader,
     usage: makeUsage(input && input.client && input.client.auth),
   },
@@ -850,6 +990,11 @@ export const _internal = {
   maskedUserLabel,
   formatMoney,
   buildUsage,
+  buildUsageSnapshot,
+  buildFallbackUsage,
+  verifyApiKeyAlive,
+  authorizeApiKeyOnly,
+  apiKeyOnlyMethod,
   isNonChatModel,
   isVisionModel,
   modelFromRow,
